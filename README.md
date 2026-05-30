@@ -1,5 +1,7 @@
 # 🚀 Mathematical Intelligence System
 
+[![CI](https://github.com/gionyortiz/mathematic_agent/actions/workflows/ci.yml/badge.svg?branch=phase1%2Finit)](https://github.com/gionyortiz/mathematic_agent/actions/workflows/ci.yml)
+
 A full-spectrum mathematical agent — from arithmetic to orbital mechanics — inspired by
 the work of Katherine Johnson. Exposed as a **Python library**, a **CLI**, and a **REST API**.
 
@@ -11,8 +13,8 @@ the work of Katherine Johnson. Exposed as a **Python library**, a **CLI**, and a
 | Spatial | `geometry`, `analytic_geometry`, `topology` |
 | Dynamics | `calculus`, `differential_equations`, `numerical_methods` (Euler, RK4, Verlet) |
 | Data | `probability`, `statistics` |
-| Applied | `orbital_mechanics`, `rsa` |
-| Integration | router (NL → module), personality modes, unified `MathAgent` facade |
+| Applied | `orbital_mechanics`, `orbit_propagator` (Verlet), `nbody` (N-body simulator), `rsa` |
+| Integration | router + multi-intent classifier (NL → module), personality modes, unified `MathAgent` facade |
 
 ```
 src/math_agent/

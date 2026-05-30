@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
+from ..applied.nbody import load_preset
 from ..applied.orbital_mechanics import OrbitalMechanics
 from ..applied.orbit_propagator import OrbitPropagator
 from ..applied.rsa import RSA
@@ -59,6 +60,7 @@ class MathAgent:
         self.rsa = RSA()
         self.orbital = OrbitalMechanics()
         self.propagator = OrbitPropagator()
+        self.load_system = load_preset  # build an NBodySimulator from a preset name
         # Integration
         self.router = Router()
         self.intent = IntentClassifier()
