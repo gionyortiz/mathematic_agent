@@ -1,0 +1,28 @@
+services:
+  api:
+    build: .
+    image: math-agent:1.0.0
+    container_name: math-agent-api
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  dashboard:
+    build: .
+    image: math-agent:1.0.0
+    container_name: math-agent-dashboard
+    command: >
+      sh -c "pip install streamlit && streamlit run dashboard/app.py
+      --server.port 8501 --server.address 0.0.0.0"
+    volumes:
+      - ./dashboard:/app/dashboard
+    ports:
+      - "8501:8501"
+    restart: unless-stopped
+    profiles:
+      - ui

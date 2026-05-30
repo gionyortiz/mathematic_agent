@@ -1,0 +1,31 @@
+{
+  "agent_name": "Mathematical_Intelligence_System",
+  "version": "1.0",
+  "modules": {
+    "arithmetic": ["add", "subtract", "multiply", "divide", "mod", "power"],
+    "algebra": ["solve_equation", "factor", "simplify", "expand", "solve_system"],
+    "linear_algebra": ["matrix_multiply", "determinant", "eigenvalues", "solve_linear_system", "inverse"],
+    "geometry": ["distance", "angle", "polygon_area", "circle"],
+    "analytic_geometry": ["conic_classify", "line_intersection", "trajectory_3d", "rotate_2d"],
+    "topology": ["euler_characteristic", "is_continuous", "betti_numbers"],
+    "calculus": ["derivative", "integral", "limit", "gradient", "taylor"],
+    "differential_equations": ["solve_ode", "solve_system_ode"],
+    "numerical_methods": ["euler", "runge_kutta4", "verlet"],
+    "probability": ["pmf", "pdf", "cdf", "bayes", "expectation"],
+    "statistics": ["describe", "linear_regression", "t_test", "curve_fit"],
+    "number_theory": ["gcd", "lcm", "mod_inverse", "is_prime", "factorize", "mod_pow"],
+    "rsa": ["generate_keys", "encrypt", "decrypt"],
+    "combinatorics": ["permutations", "combinations", "factorial", "partitions"],
+    "orbital_mechanics": ["orbital_velocity", "orbital_period", "hohmann_transfer", "escape_velocity", "reentry_angle"]
+  },
+  "integration_layer": {
+    "problem_decomposer": true,
+    "module_selector": true,
+    "symbolic_numeric_hybrid": true,
+    "error_bounds": true
+  },
+  "interfaces": {
+    "api": "REST + Python + CLI",
+    "modes": ["navigator", "cryptographer", "analyst", "engineer", "tutor"]
+  }
+}
