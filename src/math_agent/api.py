@@ -250,6 +250,12 @@ class WarpScenarioCompareRequest(BaseModel):
     overrides: Optional[NXQParameterOverrides] = None
 
 
+class WarpAutoTuneRequest(BaseModel):
+    query: Optional[str] = None
+    profile: str = "mission"
+    overrides: Optional[NXQParameterOverrides] = None
+
+
 def _validate_threshold_profile(profile: str | None) -> str:
     if not profile:
         return "mission"
@@ -386,6 +392,38 @@ def warp_drive_nxq_compare(req: WarpScenarioCompareRequest) -> dict:
             "changed_fault_flags": analysis.get("changed_fault_flags", {}),
             "best_scenario": analysis.get("best_scenario", {}),
             "worst_scenario": analysis.get("worst_scenario", {}),
+            "threshold_profile": analysis.get("threshold_profile", profile),
+        }
+
+    return payload
+
+
+@app.post("/warp-drive/nxq/autotune")
+def warp_drive_nxq_autotune(req: WarpAutoTuneRequest) -> dict:
+    profile = _validate_threshold_profile(req.profile)
+    overrides = _resolve_overrides(req.overrides)
+    query = req.query or "nxq auto tuning recommendation engine"
+    try:
+        result = agent.nxq_magnetic_warp_drive.run_with_overrides(
+            query=query,
+            overrides=overrides,
+            threshold_profile=profile,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    payload = _expert_payload(result)
+    analysis = payload.get("context", {}).get("analysis", {})
+
+    if analysis.get("type") == "auto_tuning":
+        payload["recommendations"] = {
+            "recommended_coil_current_adjustment_a": analysis.get("recommended_coil_current_adjustment_a", 0.0),
+            "recommended_repeat_rate_reduction_hz": analysis.get("recommended_repeat_rate_reduction_hz", 0.0),
+            "recommended_cooling_increase_w": analysis.get("recommended_cooling_increase_w", 0.0),
+            "recommended_reactor_power_increase_w": analysis.get("recommended_reactor_power_increase_w", 0.0),
+            "recommended_stress_limit_margin_pa": analysis.get("recommended_stress_limit_margin_pa", 0.0),
+            "expected_readiness_improvement": analysis.get("expected_readiness_improvement", {}),
+            "remaining_blockers": analysis.get("remaining_blockers", []),
             "threshold_profile": analysis.get("threshold_profile", profile),
         }
 

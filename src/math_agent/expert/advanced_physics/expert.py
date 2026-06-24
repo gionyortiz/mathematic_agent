@@ -181,6 +181,9 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         elif mode == "mission_readiness":
             context = self.mission_readiness_analysis(cfg, threshold_profile=threshold_profile)
             answer = self._format_mission_readiness(context)
+        elif mode == "auto_tuning":
+            context = self.auto_tuning_recommendation_analysis(cfg, threshold_profile=threshold_profile)
+            answer = self._format_auto_tuning(context)
         elif mode == "scenario_comparison":
             baseline_cfg = self._runtime_baseline_config or cfg
             context = self.scenario_comparison_analysis(
@@ -956,8 +959,96 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "scenarios": scenarios,
         }
 
+    def auto_tuning_recommendation_analysis(
+        self,
+        cfg: NXQWarpConfiguration,
+        threshold_profile: str = "mission",
+    ) -> dict[str, Any]:
+        profile = self._normalize_threshold_profile(threshold_profile)
+        current = self.mission_readiness_analysis(cfg, threshold_profile=profile)
+        pulse_snapshot = current["source_snapshots"]["pulse_cycle"]
+        discharge_snapshot = current["source_snapshots"]["discharge"]
+        structural_snapshot = current["source_snapshots"]["structural"]
+        assessments = current["assessments"]
+
+        recommended_current_adjustment_a = 0.0
+        if (
+            current["fault_flags"].get("thermal_limit_exceeded", False)
+            or current["fault_flags"].get("coil_temperature_exceeded", False)
+            or assessments["discharge_safety"]["state"] != "READY"
+        ):
+            thermal_ratio = cfg.thermal_peak_limit_w / max(pulse_snapshot["cooldown_margin_w"] + pulse_snapshot["reactor_recharge_demand_w"], 1.0)
+            target_scale = min(max(thermal_ratio ** 0.5, 0.5), 1.0)
+            recommended_current_adjustment_a = (cfg.current_a * target_scale) - cfg.current_a
+
+        repeat_shortfall_hz = max(
+            assessments["pulse_repeat_rate_limit"]["minimum_required_hz"]
+            - assessments["pulse_repeat_rate_limit"]["safe_repeat_rate_limit_hz"],
+            0.0,
+        )
+
+        recommended_repeat_rate_reduction_hz = repeat_shortfall_hz
+
+        recommended_cooling_increase_w = 0.0
+        if assessments["cooldown_capacity"]["state"] != "READY":
+            recommended_cooling_increase_w = max(-pulse_snapshot["cooldown_margin_w"] + 0.1 * cfg.thermal_peak_limit_w, 0.0)
+
+        required_ready_margin_w = current["thresholds"]["power_margin_ready_fraction"] * cfg.available_power_w
+        current_power_margin_w = assessments["power_margin"]["power_margin_w"]
+        recommended_reactor_power_increase_w = max(required_ready_margin_w - current_power_margin_w, 0.0)
+
+        required_sf = current["thresholds"]["min_structural_safety_factor"]
+        magnetic_pressure_pa = structural_snapshot["magnetic_pressure_mpa"] * 1e6
+        required_allowable_pa = required_sf * magnetic_pressure_pa
+        recommended_stress_limit_margin_pa = max(required_allowable_pa - cfg.structural_allowable_pa, 0.0)
+
+        recommended_overrides: dict[str, Any] = {
+            "coil_current": max(cfg.current_a + recommended_current_adjustment_a, 1.0),
+            "repeat_rate_target": max(cfg.target_repeat_rate_hz - recommended_repeat_rate_reduction_hz, 0.0),
+            "cooling_capacity": cfg.cooling_capacity_w + recommended_cooling_increase_w,
+            "reactor_power": cfg.available_power_w + recommended_reactor_power_increase_w,
+            "stress_limit": cfg.structural_allowable_pa + recommended_stress_limit_margin_pa,
+        }
+
+        tuned_cfg = replace(
+            cfg,
+            current_a=float(recommended_overrides["coil_current"]),
+            target_repeat_rate_hz=float(recommended_overrides["repeat_rate_target"]),
+            cooling_capacity_w=float(recommended_overrides["cooling_capacity"]),
+            available_power_w=float(recommended_overrides["reactor_power"]),
+            structural_allowable_pa=float(recommended_overrides["stress_limit"]),
+        )
+        tuned = self.mission_readiness_analysis(tuned_cfg, threshold_profile=profile)
+
+        return {
+            "type": "auto_tuning",
+            "threshold_profile": profile,
+            "current_readiness": current["readiness"],
+            "recommended_coil_current_adjustment_a": recommended_current_adjustment_a,
+            "recommended_repeat_rate_reduction_hz": recommended_repeat_rate_reduction_hz,
+            "recommended_cooling_increase_w": recommended_cooling_increase_w,
+            "recommended_reactor_power_increase_w": recommended_reactor_power_increase_w,
+            "recommended_stress_limit_margin_pa": recommended_stress_limit_margin_pa,
+            "expected_readiness_improvement": {
+                "from": current["readiness"],
+                "to": tuned["readiness"],
+            },
+            "remaining_blockers": tuned["blocking_factors"],
+            "recommended_overrides": recommended_overrides,
+            "current": current,
+            "tuned_projection": tuned,
+            "diagnostic_basis": {
+                "discharge_time_constant_s": discharge_snapshot["time_constant_s"],
+                "cooldown_margin_w": pulse_snapshot["cooldown_margin_w"],
+                "power_margin_w": assessments["power_margin"]["power_margin_w"],
+                "stress_safety_factor": assessments["coil_stress"]["safety_factor"],
+            },
+        }
+
     def _classify_query(self, query: str) -> str:
         q = query.lower()
+        if any(x in q for x in ("auto tuning", "auto-tuning", "recommendation engine", "recommend parameter", "tuning recommendation")):
+            return "auto_tuning"
         if any(x in q for x in ("scenario comparison", "compare scenario", "compare baseline", "side-by-side", "side by side")):
             return "scenario_comparison"
         if any(x in q for x in ("mission readiness", "readiness validator", "readiness", "go/no-go", "go no-go", "go-no-go")):
@@ -1135,6 +1226,20 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             f"- Changed fault flags: {changed}\n"
             f"- Best scenario: {data['best_scenario']['name']} ({data['best_scenario']['readiness']})\n"
             f"- Worst scenario: {data['worst_scenario']['name']} ({data['worst_scenario']['readiness']})"
+        )
+
+    def _format_auto_tuning(self, data: dict[str, Any]) -> str:
+        return (
+            "# NXQ Auto-Tuning Recommendation Engine\n\n"
+            f"- Threshold profile: {data['threshold_profile']}\n"
+            f"- Current readiness: {data['current_readiness']}\n"
+            f"- Recommended coil current adjustment: {data['recommended_coil_current_adjustment_a']:.3e} A\n"
+            f"- Recommended repeat-rate reduction: {data['recommended_repeat_rate_reduction_hz']:.6f} Hz\n"
+            f"- Recommended cooling increase: {data['recommended_cooling_increase_w']:.3e} W\n"
+            f"- Recommended reactor power increase: {data['recommended_reactor_power_increase_w']:.3e} W\n"
+            f"- Recommended stress-limit margin: {data['recommended_stress_limit_margin_pa']:.3e} Pa\n"
+            f"- Expected readiness improvement: {data['expected_readiness_improvement']['from']} -> {data['expected_readiness_improvement']['to']}\n"
+            f"- Remaining blockers: {', '.join(data['remaining_blockers']) if data['remaining_blockers'] else 'none'}"
         )
 
 

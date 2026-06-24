@@ -111,3 +111,32 @@ def test_warp_drive_nxq_compare_route_returns_comparison_summary() -> None:
     assert isinstance(summary["changed_fault_flags"], dict)
     assert "best_scenario" in summary
     assert "worst_scenario" in summary
+
+
+def test_warp_drive_nxq_autotune_route_returns_recommendations() -> None:
+    """Auto-tuning route should return tuning recommendations and projected readiness transition."""
+    response = client.post(
+        "/warp-drive/nxq/autotune",
+        json={
+            "profile": "mission",
+            "overrides": {
+                "coil_current": 1.3e7,
+                "reactor_power": 2.3e10,
+            },
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["ok"] is True
+    assert data["context"]["analysis"]["type"] == "auto_tuning"
+    assert "recommendations" in data
+    rec = data["recommendations"]
+
+    assert "recommended_coil_current_adjustment_a" in rec
+    assert "recommended_repeat_rate_reduction_hz" in rec
+    assert "recommended_cooling_increase_w" in rec
+    assert "recommended_reactor_power_increase_w" in rec
+    assert "recommended_stress_limit_margin_pa" in rec
+    assert rec["expected_readiness_improvement"]["from"] in {"READY", "LIMITED", "BLOCKED"}
+    assert rec["expected_readiness_improvement"]["to"] in {"READY", "LIMITED", "BLOCKED"}

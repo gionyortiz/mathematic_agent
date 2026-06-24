@@ -49,6 +49,15 @@ def _extract_scenario_comparison(context: dict | None) -> dict | None:
     return None
 
 
+def _extract_auto_tuning(context: dict | None) -> dict | None:
+    if not context:
+        return None
+    analysis = context.get("analysis", {})
+    if analysis.get("type") == "auto_tuning":
+        return analysis
+    return None
+
+
 def _render_readiness_summary_card(readiness: dict) -> None:
     state = str(readiness.get("readiness", "BLOCKED")).upper()
     profile = str(readiness.get("threshold_profile", "mission"))
@@ -111,6 +120,32 @@ def _render_scenario_comparison_card(comparison: dict) -> None:
     worst = comparison.get("worst_scenario", {})
     st.success(f"Best scenario: {best.get('name', 'unknown')} ({best.get('readiness', 'unknown')})")
     st.warning(f"Worst scenario: {worst.get('name', 'unknown')} ({worst.get('readiness', 'unknown')})")
+
+
+def _render_auto_tuning_card(tuning: dict) -> None:
+    st.markdown("### NXQ Auto-Tuning Recommendations")
+    st.caption(f"Threshold profile: {tuning.get('threshold_profile', 'mission')}")
+
+    c1, c2 = st.columns(2)
+    c1.metric("Current readiness", tuning.get("current_readiness", "unknown"))
+    improvement = tuning.get("expected_readiness_improvement", {})
+    c2.metric("Projected readiness", improvement.get("to", "unknown"))
+
+    c3, c4 = st.columns(2)
+    c3.metric("Coil current adjustment (A)", f"{tuning.get('recommended_coil_current_adjustment_a', 0.0):.3e}")
+    c4.metric("Repeat-rate reduction (Hz)", f"{tuning.get('recommended_repeat_rate_reduction_hz', 0.0):.6f}")
+
+    c5, c6 = st.columns(2)
+    c5.metric("Cooling increase (W)", f"{tuning.get('recommended_cooling_increase_w', 0.0):.3e}")
+    c6.metric("Reactor power increase (W)", f"{tuning.get('recommended_reactor_power_increase_w', 0.0):.3e}")
+
+    st.metric("Stress-limit margin (Pa)", f"{tuning.get('recommended_stress_limit_margin_pa', 0.0):.3e}")
+
+    blockers = tuning.get("remaining_blockers", [])
+    if blockers:
+        st.warning(f"Remaining blockers: {', '.join(blockers)}")
+    else:
+        st.success("Remaining blockers: none")
 
 st.title("🚀 Mathematical Intelligence System")
 st.caption("From arithmetic to orbital mechanics — inspired by Katherine Johnson.")
@@ -530,6 +565,7 @@ with tab_warp:
                 "Transient Pulse-Cycle Simulator",
                 "Mission Readiness Validator",
                 "Scenario Comparison Engine",
+                "Auto-Tuning Recommendation Engine",
                 "Power Budget",
                 "Thermal Load",
                 "Structural Check",
@@ -548,6 +584,7 @@ with tab_warp:
             "Transient Pulse-Cycle Simulator": "nxq transient pulse cycle charge hold field shaping discharge cooldown repeat",
             "Mission Readiness Validator": "nxq mission readiness validator",
             "Scenario Comparison Engine": "nxq scenario comparison engine",
+            "Auto-Tuning Recommendation Engine": "nxq auto tuning recommendation engine",
             "Power Budget": "nxq warp power budget energy charge",
             "Thermal Load": "nxq thermal cooling radiator heat",
             "Structural Check": "nxq structural stress magnetic pressure",
@@ -591,6 +628,10 @@ with tab_warp:
                 st.markdown(str(result.answer))
                 context = getattr(result, "context", None)
                 if context:
+                    tuning = _extract_auto_tuning(context)
+                    if tuning:
+                        st.divider()
+                        _render_auto_tuning_card(tuning)
                     comparison = _extract_scenario_comparison(context)
                     if comparison:
                         st.divider()

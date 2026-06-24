@@ -283,3 +283,42 @@ def test_nxq_scenario_comparison_detects_changed_fault_flags() -> None:
     assert set(comparison["changed_fault_flags"]).issubset(valid_flags)
     for transition in comparison["changed_fault_flags"].values():
         assert transition["baseline"] != transition["override"]
+
+
+def test_nxq_auto_tuning_recommendation_outputs_required_fields() -> None:
+    """Auto-tuning engine should return actionable recommendations and projected readiness."""
+    expert = NXQMagneticWarpDriveExpert()
+    tuning = expert.run_with_overrides(
+        "nxq auto tuning recommendation engine",
+        threshold_profile="mission",
+    ).context["analysis"]
+
+    assert tuning["type"] == "auto_tuning"
+    assert tuning["current_readiness"] in {"READY", "LIMITED", "BLOCKED"}
+    assert "recommended_coil_current_adjustment_a" in tuning
+    assert "recommended_repeat_rate_reduction_hz" in tuning
+    assert "recommended_cooling_increase_w" in tuning
+    assert "recommended_reactor_power_increase_w" in tuning
+    assert "recommended_stress_limit_margin_pa" in tuning
+    assert "expected_readiness_improvement" in tuning
+    assert "remaining_blockers" in tuning
+    assert "recommended_overrides" in tuning
+
+
+def test_nxq_auto_tuning_projection_has_valid_readiness_states() -> None:
+    """Projected readiness transition should stay within defined readiness classes."""
+    expert = NXQMagneticWarpDriveExpert()
+    tuning = expert.run_with_overrides(
+        "nxq auto tuning recommendation engine",
+        overrides={
+            "coil_current": 1.4e7,
+            "reactor_power": 2.2e10,
+            "cooling_capacity": 8.5e9,
+            "stress_limit": 1.8e9,
+        },
+        threshold_profile="aggressive",
+    ).context["analysis"]
+
+    transition = tuning["expected_readiness_improvement"]
+    assert transition["from"] in {"READY", "LIMITED", "BLOCKED"}
+    assert transition["to"] in {"READY", "LIMITED", "BLOCKED"}
