@@ -3,6 +3,7 @@
 import pytest
 
 from math_agent import MathAgent
+from math_agent.expert.advanced_physics.expert import NXQMagneticWarpDriveExpert, NXQWarpConfiguration
 
 
 @pytest.fixture
@@ -112,3 +113,35 @@ def test_nxq_power_margin_and_thermal_losses(agent: MathAgent) -> None:
     assert "power_margin_gw" in p
     assert t["type"] == "thermal"
     assert t["dc_resistive_loss_mw"] >= 0
+
+
+def test_nxq_transient_pulse_cycle_outputs(agent: MathAgent) -> None:
+    """Transient pulse-cycle simulator should return required operational outputs."""
+    pulse = agent.nxq_magnetic_warp_drive.run("nxq transient pulse cycle simulator").context["analysis"]
+    assert pulse["type"] == "pulse_cycle"
+    assert pulse["cycle_time_s"] > 0
+    assert len(pulse["coil_current_ramp"]) >= 5
+    assert pulse["magnetic_energy_per_pulse_j"] > 0
+    assert pulse["dump_energy_j"] > 0
+    assert "peak_thermal_load_w" in pulse
+    assert "accumulated_heat_j" in pulse
+    assert "cooldown_margin_w" in pulse
+    assert "reactor_recharge_demand_w" in pulse
+    assert pulse["safe_repeat_rate_limit_hz"] > 0
+    assert "fault_flags" in pulse
+
+
+def test_nxq_transient_pulse_cycle_fault_flags() -> None:
+    """Constrained configuration should trigger thermal/power/stress fault flags."""
+    constrained = NXQWarpConfiguration(
+        available_power_w=2.0e8,
+        thermal_peak_limit_w=1.0e7,
+        max_accumulated_heat_j=1.0e8,
+        structural_allowable_pa=1.0e7,
+        target_recharge_time_s=30.0,
+    )
+    expert = NXQMagneticWarpDriveExpert(config=constrained)
+    pulse = expert.run("nxq transient pulse cycle").context["analysis"]
+    flags = pulse["fault_flags"]
+    assert flags["any_fault"] is True
+    assert any(flags[key] for key in ("thermal_limit_exceeded", "power_limit_exceeded", "stress_limit_exceeded"))

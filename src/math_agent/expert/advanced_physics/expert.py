@@ -52,6 +52,13 @@ class NXQWarpConfiguration:
     ac_loss_fraction_of_power: float = 0.012
     target_recharge_time_s: float = 180.0
     nominal_coupling_coefficient: float = 0.82
+    hold_time_s: float = 8.0
+    field_shaping_time_s: float = 3.0
+    pulse_cycles_default: int = 12
+    thermal_capacity_j_per_k: float = 5.0e9
+    thermal_peak_limit_w: float = 9.0e9
+    max_accumulated_heat_j: float = 1.2e11
+    min_structural_safety_factor: float = 2.0
 
     @property
     def bubble_radius_m(self) -> float:
@@ -113,6 +120,9 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         elif mode == "coupling":
             context = self.coupling_analysis(cfg)
             answer = self._format_coupling(context)
+        elif mode == "pulse_cycle":
+            context = self.transient_pulse_cycle_analysis(cfg)
+            answer = self._format_pulse_cycle(context)
         elif mode == "power":
             context = self.power_analysis(cfg)
             answer = self._format_power(context)
@@ -306,6 +316,115 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "field_uniformity_sigma_over_mean": spread / max(abs(mean_b), 1e-12),
         }
 
+    def transient_pulse_cycle_analysis(self, cfg: NXQWarpConfiguration) -> dict[str, Any]:
+        """Simulate NXQ charge->hold->field shaping->discharge->cooldown cycles."""
+        inductance_data = self.inductance_energy_analysis(cfg)
+        discharge_data = self.discharge_analysis(cfg)
+        thermal_data = self.thermal_analysis(cfg)
+        structural_data = self.structural_analysis(cfg)
+
+        energy_per_pulse_j = inductance_data["total_stored_energy_j"]
+        charge_time_s = max(cfg.target_recharge_time_s, 1e-6)
+        hold_time_s = cfg.hold_time_s
+        shaping_time_s = cfg.field_shaping_time_s
+        discharge_time_s = 3.0 * discharge_data["time_constant_s"]
+
+        r_series = cfg.coil_series_resistance_ohm * cfg.coil_count
+        i0 = cfg.current_a
+
+        # Joule heating estimates by phase.
+        heat_charge_j = (i0 * i0 * r_series) * (charge_time_s / 3.0)
+        heat_hold_j = (i0 * i0 * r_series) * hold_time_s
+        heat_shaping_j = (i0 * i0 * r_series) * shaping_time_s
+        heat_discharge_j = (i0 * i0 * r_series) * (discharge_data["time_constant_s"] / 2.0)
+
+        electrical_heat_per_pulse_j = heat_charge_j + heat_hold_j + heat_shaping_j + heat_discharge_j
+        ac_loss_per_pulse_j = thermal_data["ac_loss_gw"] * 1e9 * (charge_time_s + hold_time_s + shaping_time_s)
+        dump_energy_j = 0.5 * i0 * i0 * cfg.dump_resistance_ohm * discharge_data["time_constant_s"]
+        total_heat_per_pulse_j = electrical_heat_per_pulse_j + ac_loss_per_pulse_j + dump_energy_j
+
+        peak_thermal_load_w = max(
+            discharge_data["peak_dump_power_w"] + (i0 * i0 * r_series),
+            thermal_data["waste_heat_gw"] * 1e9,
+        )
+
+        cooling_rejection_w = thermal_data["waste_heat_gw"] * 1e9
+        net_cooldown_w = max(cooling_rejection_w - (i0 * i0 * r_series), 1e-9)
+        cooldown_time_s = max(total_heat_per_pulse_j / net_cooldown_w, 0.0)
+
+        cycle_time_s = charge_time_s + hold_time_s + shaping_time_s + discharge_time_s + cooldown_time_s
+        repeat_rate_hz = 1.0 / max(cycle_time_s, 1e-9)
+
+        safe_repeat_rate_limit_hz = net_cooldown_w / max(total_heat_per_pulse_j, 1e-9)
+        safe_repeat_rate_limit_hz = min(safe_repeat_rate_limit_hz, 1.0 / max(charge_time_s + hold_time_s + shaping_time_s + discharge_time_s, 1e-9))
+
+        cycle_count = max(int(cfg.pulse_cycles_default), 1)
+        accumulated_heat_j = 0.0
+        cycle_log: list[dict[str, float]] = []
+        for i in range(cycle_count):
+            generated = total_heat_per_pulse_j
+            removed = cooling_rejection_w * cycle_time_s
+            accumulated_heat_j = max(0.0, accumulated_heat_j + generated - removed)
+            cycle_log.append({
+                "cycle": float(i + 1),
+                "generated_heat_j": generated,
+                "removed_heat_j": removed,
+                "accumulated_heat_j": accumulated_heat_j,
+            })
+
+        coolant_delta_k = accumulated_heat_j / max(cfg.thermal_capacity_j_per_k, 1e-9)
+        cooldown_margin_w = net_cooldown_w - (total_heat_per_pulse_j / max(cycle_time_s, 1e-9))
+        reactor_recharge_demand_w = energy_per_pulse_j / max(charge_time_s, 1e-9)
+
+        fault_flags = {
+            "thermal_limit_exceeded": peak_thermal_load_w > cfg.thermal_peak_limit_w,
+            "accumulated_heat_exceeded": accumulated_heat_j > cfg.max_accumulated_heat_j,
+            "power_limit_exceeded": reactor_recharge_demand_w > cfg.available_power_w,
+            "stress_limit_exceeded": structural_data["simple_pressure_safety_factor"] < cfg.min_structural_safety_factor,
+        }
+        fault_flags["any_fault"] = any(fault_flags.values())
+
+        current_ramp = [
+            {"phase": "charge_start", "time_s": 0.0, "current_a": 0.0},
+            {"phase": "charge_end", "time_s": charge_time_s, "current_a": i0},
+            {"phase": "hold_end", "time_s": charge_time_s + hold_time_s, "current_a": i0},
+            {
+                "phase": "field_shaping_end",
+                "time_s": charge_time_s + hold_time_s + shaping_time_s,
+                "current_a": i0,
+            },
+            {
+                "phase": "discharge_end",
+                "time_s": charge_time_s + hold_time_s + shaping_time_s + discharge_time_s,
+                "current_a": i0 * 0.05,
+            },
+            {"phase": "cooldown_end", "time_s": cycle_time_s, "current_a": 0.0},
+        ]
+
+        return {
+            "type": "pulse_cycle",
+            "cycle_time_s": cycle_time_s,
+            "phase_times_s": {
+                "charge": charge_time_s,
+                "hold": hold_time_s,
+                "field_shaping": shaping_time_s,
+                "discharge": discharge_time_s,
+                "cooldown": cooldown_time_s,
+            },
+            "coil_current_ramp": current_ramp,
+            "magnetic_energy_per_pulse_j": energy_per_pulse_j,
+            "dump_energy_j": dump_energy_j,
+            "peak_thermal_load_w": peak_thermal_load_w,
+            "accumulated_heat_j": accumulated_heat_j,
+            "cooldown_margin_w": cooldown_margin_w,
+            "reactor_recharge_demand_w": reactor_recharge_demand_w,
+            "repeat_rate_hz": repeat_rate_hz,
+            "safe_repeat_rate_limit_hz": safe_repeat_rate_limit_hz,
+            "estimated_coolant_delta_k": coolant_delta_k,
+            "cycle_log": cycle_log,
+            "fault_flags": fault_flags,
+        }
+
     def power_analysis(self, cfg: NXQWarpConfiguration) -> dict[str, Any]:
         radius = cfg.bubble_radius_m
         bubble_volume = (4.0 / 3.0) * pi * (radius ** 3)
@@ -367,6 +486,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "inductance": self.inductance_energy_analysis(cfg),
             "discharge": self.discharge_analysis(cfg),
             "coupling": self.coupling_analysis(cfg),
+            "pulse_cycle": self.transient_pulse_cycle_analysis(cfg),
             "power": self.power_analysis(cfg),
             "thermal": self.thermal_analysis(cfg),
             "structural": self.structural_analysis(cfg),
@@ -376,6 +496,8 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         q = query.lower()
         if any(x in q for x in ("geometry", "bubble", "shape", "metric", "contraction", "expansion")):
             return "geometry"
+        if any(x in q for x in ("pulse", "cycle", "repeat-rate", "repeat rate", "cooldown", "field shaping", "transient")):
+            return "pulse_cycle"
         if any(x in q for x in ("field", "tesla", "magnetic pressure", "pressure")):
             return "field"
         if any(x in q for x in ("coupling", "uniformity", "gradient", "multi-coil", "coupled")):
@@ -400,6 +522,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         p = data["power"]
         s = data["structural"]
         l = data["inductance"]
+        pulse = data["pulse_cycle"]
         return (
             "# Giony Ortiz NXQ Magnetic Warp Drive Analysis\n\n"
             "NXQ Warp Drive != Alcubierre negative-energy drive.\n\n"
@@ -412,6 +535,8 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             f"- Available power: {p['available_power_gw']:.2f} GW\n"
             f"- Stored magnetic energy (engineering): {l['total_stored_energy_j']:.3e} J\n"
             f"- Recharge power demand: {p['required_recharge_power_gw']:.2f} GW\n"
+            f"- Pulse cycle time: {pulse['cycle_time_s']:.2f} s\n"
+            f"- Safe repeat-rate limit: {pulse['safe_repeat_rate_limit_hz']:.4f} Hz\n"
             f"- Structural safety factor: {s['simple_pressure_safety_factor']:.2f}"
         )
 
@@ -500,6 +625,21 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             f"- Coupling coefficient: {data['nominal_coupling_coefficient']:.2f}\n"
             f"- Mutual inductance (per pair, nominal): {data['single_coil_mutual_inductance_h']:.3e} H\n"
             f"- Field uniformity sigma/mean: {data['field_uniformity_sigma_over_mean']:.3f}"
+        )
+
+    def _format_pulse_cycle(self, data: dict[str, Any]) -> str:
+        return (
+            "# NXQ Transient Pulse-Cycle Simulator\n\n"
+            "Cycle sequence: charge -> hold -> field shaping -> discharge -> cooldown -> repeat\n\n"
+            f"- Cycle time: {data['cycle_time_s']:.2f} s\n"
+            f"- Magnetic energy per pulse: {data['magnetic_energy_per_pulse_j']:.3e} J\n"
+            f"- Dump energy: {data['dump_energy_j']:.3e} J\n"
+            f"- Peak thermal load: {data['peak_thermal_load_w']:.3e} W\n"
+            f"- Accumulated heat: {data['accumulated_heat_j']:.3e} J\n"
+            f"- Cooldown margin: {data['cooldown_margin_w']:.3e} W\n"
+            f"- Reactor recharge demand: {data['reactor_recharge_demand_w']:.3e} W\n"
+            f"- Safe repeat-rate limit: {data['safe_repeat_rate_limit_hz']:.4f} Hz\n"
+            f"- Fault flags: {data['fault_flags']}"
         )
 
 
