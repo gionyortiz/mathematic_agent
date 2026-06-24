@@ -82,3 +82,32 @@ def test_warp_drive_nxq_readiness_rejects_invalid_override_range() -> None:
         json={"overrides": {"coil_current": -5.0}},
     )
     assert response.status_code == 400
+
+
+def test_warp_drive_nxq_compare_route_returns_comparison_summary() -> None:
+    """Scenario comparison route should expose side-by-side comparison metrics."""
+    response = client.post(
+        "/warp-drive/nxq/compare",
+        json={
+            "profile": "aggressive",
+            "overrides": {
+                "coil_current": 1.4e7,
+                "reactor_power": 2.8e10,
+                "cooling_capacity": 9.0e9,
+                "stress_limit": 1.9e9,
+            },
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["ok"] is True
+    assert data["context"]["analysis"]["type"] == "scenario_comparison"
+    assert "comparison" in data
+    summary = data["comparison"]
+
+    assert summary["baseline_readiness"] in {"READY", "LIMITED", "BLOCKED"}
+    assert summary["override_readiness"] in {"READY", "LIMITED", "BLOCKED"}
+    assert isinstance(summary["changed_fault_flags"], dict)
+    assert "best_scenario" in summary
+    assert "worst_scenario" in summary

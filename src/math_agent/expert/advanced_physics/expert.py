@@ -125,6 +125,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
     def __init__(self, config: NXQWarpConfiguration | None = None) -> None:
         super().__init__()
         self.config = config or NXQWarpConfiguration()
+        self._runtime_baseline_config: NXQWarpConfiguration | None = None
 
     def can_handle(self, query: str) -> float:
         q = query.lower()
@@ -180,6 +181,14 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         elif mode == "mission_readiness":
             context = self.mission_readiness_analysis(cfg, threshold_profile=threshold_profile)
             answer = self._format_mission_readiness(context)
+        elif mode == "scenario_comparison":
+            baseline_cfg = self._runtime_baseline_config or cfg
+            context = self.scenario_comparison_analysis(
+                baseline_cfg=baseline_cfg,
+                override_cfg=cfg,
+                threshold_profile=threshold_profile,
+            )
+            answer = self._format_scenario_comparison(context)
         else:
             context = self.full_system_analysis(cfg, threshold_profile=threshold_profile)
             answer = self._format_overview(context)
@@ -252,7 +261,9 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             augmented_query = f"{query} threshold profile {profile}"
 
         original_config = self.config
+        original_baseline = self._runtime_baseline_config
         try:
+            self._runtime_baseline_config = original_config
             if normalized_overrides:
                 self.config = replace(self.config, **normalized_overrides)
 
@@ -265,6 +276,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
                 }
             return result
         finally:
+            self._runtime_baseline_config = original_baseline
             self.config = original_config
 
     def model_identity(self) -> dict[str, Any]:
@@ -869,8 +881,85 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             },
         }
 
+    def _scenario_sort_key(self, readiness: dict[str, Any]) -> tuple[int, int, float]:
+        state = str(readiness.get("readiness", "BLOCKED"))
+        fault_count = sum(1 for active in readiness.get("fault_flags", {}).values() if active is True)
+        power_margin = float(readiness.get("assessments", {}).get("power_margin", {}).get("power_margin_w", -1e18))
+        return (self._state_rank(state), fault_count, -power_margin)
+
+    def scenario_comparison_analysis(
+        self,
+        baseline_cfg: NXQWarpConfiguration,
+        override_cfg: NXQWarpConfiguration,
+        threshold_profile: str = "mission",
+    ) -> dict[str, Any]:
+        baseline_readiness = self.mission_readiness_analysis(baseline_cfg, threshold_profile="mission")
+        profile_readiness = self.mission_readiness_analysis(baseline_cfg, threshold_profile=threshold_profile)
+        override_readiness = self.mission_readiness_analysis(override_cfg, threshold_profile=threshold_profile)
+
+        baseline_pulse = self.transient_pulse_cycle_analysis(baseline_cfg)
+        override_pulse = self.transient_pulse_cycle_analysis(override_cfg)
+
+        baseline_power_margin_w = baseline_readiness["assessments"]["power_margin"]["power_margin_w"]
+        override_power_margin_w = override_readiness["assessments"]["power_margin"]["power_margin_w"]
+
+        baseline_stress_margin = baseline_readiness["assessments"]["coil_stress"]["safety_factor"]
+        override_stress_margin = override_readiness["assessments"]["coil_stress"]["safety_factor"]
+
+        delta_power_margin_w = override_power_margin_w - baseline_power_margin_w
+        delta_stress_margin = override_stress_margin - baseline_stress_margin
+        delta_thermal_load_w = override_pulse["peak_thermal_load_w"] - baseline_pulse["peak_thermal_load_w"]
+        delta_repeat_rate_limit_hz = (
+            override_readiness["assessments"]["pulse_repeat_rate_limit"]["safe_repeat_rate_limit_hz"]
+            - baseline_readiness["assessments"]["pulse_repeat_rate_limit"]["safe_repeat_rate_limit_hz"]
+        )
+
+        baseline_faults = baseline_readiness["fault_flags"]
+        override_faults = override_readiness["fault_flags"]
+        changed_fault_flags = {
+            name: {
+                "baseline": baseline_faults.get(name, False),
+                "override": override_faults.get(name, False),
+            }
+            for name in set(baseline_faults) | set(override_faults)
+            if baseline_faults.get(name, False) != override_faults.get(name, False)
+        }
+
+        scenarios = {
+            "baseline": baseline_readiness,
+            "profile": profile_readiness,
+            "override": override_readiness,
+        }
+
+        ranked = sorted(scenarios.items(), key=lambda item: self._scenario_sort_key(item[1]))
+        best_name, best_data = ranked[0]
+        worst_name, worst_data = ranked[-1]
+
+        return {
+            "type": "scenario_comparison",
+            "threshold_profile": self._normalize_threshold_profile(threshold_profile),
+            "baseline_readiness": baseline_readiness["readiness"],
+            "override_readiness": override_readiness["readiness"],
+            "delta_power_margin_w": delta_power_margin_w,
+            "delta_stress_margin": delta_stress_margin,
+            "delta_thermal_load_w": delta_thermal_load_w,
+            "delta_repeat_rate_limit_hz": delta_repeat_rate_limit_hz,
+            "changed_fault_flags": changed_fault_flags,
+            "best_scenario": {
+                "name": best_name,
+                "readiness": best_data["readiness"],
+            },
+            "worst_scenario": {
+                "name": worst_name,
+                "readiness": worst_data["readiness"],
+            },
+            "scenarios": scenarios,
+        }
+
     def _classify_query(self, query: str) -> str:
         q = query.lower()
+        if any(x in q for x in ("scenario comparison", "compare scenario", "compare baseline", "side-by-side", "side by side")):
+            return "scenario_comparison"
         if any(x in q for x in ("mission readiness", "readiness validator", "readiness", "go/no-go", "go no-go", "go-no-go")):
             return "mission_readiness"
         if any(x in q for x in ("geometry", "bubble", "shape", "metric", "contraction", "expansion")):
@@ -1030,6 +1119,22 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             f"- Limiting factors: {', '.join(data['limiting_factors']) if data['limiting_factors'] else 'none'}\n"
             f"- Fault flags: {data['fault_flags']}\n"
             "- Alcubierre geometry is treated as math-only compatibility reference."
+        )
+
+    def _format_scenario_comparison(self, data: dict[str, Any]) -> str:
+        changed = ", ".join(sorted(data["changed_fault_flags"].keys())) or "none"
+        return (
+            "# NXQ Scenario Comparison Engine\n\n"
+            f"- Threshold profile: {data['threshold_profile']}\n"
+            f"- Baseline readiness: {data['baseline_readiness']}\n"
+            f"- Override readiness: {data['override_readiness']}\n"
+            f"- Delta power margin: {data['delta_power_margin_w']:.3e} W\n"
+            f"- Delta stress margin: {data['delta_stress_margin']:.4f}\n"
+            f"- Delta thermal load: {data['delta_thermal_load_w']:.3e} W\n"
+            f"- Delta repeat-rate limit: {data['delta_repeat_rate_limit_hz']:.6f} Hz\n"
+            f"- Changed fault flags: {changed}\n"
+            f"- Best scenario: {data['best_scenario']['name']} ({data['best_scenario']['readiness']})\n"
+            f"- Worst scenario: {data['worst_scenario']['name']} ({data['worst_scenario']['readiness']})"
         )
 
 

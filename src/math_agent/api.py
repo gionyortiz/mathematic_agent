@@ -244,6 +244,12 @@ class WarpReadinessRequest(BaseModel):
     overrides: Optional[NXQParameterOverrides] = None
 
 
+class WarpScenarioCompareRequest(BaseModel):
+    query: Optional[str] = None
+    profile: str = "mission"
+    overrides: Optional[NXQParameterOverrides] = None
+
+
 def _validate_threshold_profile(profile: str | None) -> str:
     if not profile:
         return "mission"
@@ -347,6 +353,40 @@ def warp_drive_nxq_readiness(req: WarpReadinessRequest) -> dict:
             "blocking_factors": analysis.get("blocking_factors", []),
             "limiting_factors": analysis.get("limiting_factors", []),
             "fault_flags": analysis.get("fault_flags", {}),
+        }
+
+    return payload
+
+
+@app.post("/warp-drive/nxq/compare")
+def warp_drive_nxq_compare(req: WarpScenarioCompareRequest) -> dict:
+    profile = _validate_threshold_profile(req.profile)
+    overrides = _resolve_overrides(req.overrides)
+    compare_query = req.query or "nxq scenario comparison engine"
+    try:
+        result = agent.nxq_magnetic_warp_drive.run_with_overrides(
+            query=compare_query,
+            overrides=overrides,
+            threshold_profile=profile,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    payload = _expert_payload(result)
+    analysis = payload.get("context", {}).get("analysis", {})
+
+    if analysis.get("type") == "scenario_comparison":
+        payload["comparison"] = {
+            "baseline_readiness": analysis.get("baseline_readiness"),
+            "override_readiness": analysis.get("override_readiness"),
+            "delta_power_margin_w": analysis.get("delta_power_margin_w"),
+            "delta_stress_margin": analysis.get("delta_stress_margin"),
+            "delta_thermal_load_w": analysis.get("delta_thermal_load_w"),
+            "delta_repeat_rate_limit_hz": analysis.get("delta_repeat_rate_limit_hz"),
+            "changed_fault_flags": analysis.get("changed_fault_flags", {}),
+            "best_scenario": analysis.get("best_scenario", {}),
+            "worst_scenario": analysis.get("worst_scenario", {}),
+            "threshold_profile": analysis.get("threshold_profile", profile),
         }
 
     return payload

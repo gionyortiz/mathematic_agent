@@ -40,6 +40,15 @@ def _extract_mission_readiness(context: dict | None) -> dict | None:
     return None
 
 
+def _extract_scenario_comparison(context: dict | None) -> dict | None:
+    if not context:
+        return None
+    analysis = context.get("analysis", {})
+    if analysis.get("type") == "scenario_comparison":
+        return analysis
+    return None
+
+
 def _render_readiness_summary_card(readiness: dict) -> None:
     state = str(readiness.get("readiness", "BLOCKED")).upper()
     profile = str(readiness.get("threshold_profile", "mission"))
@@ -77,6 +86,31 @@ def _render_readiness_summary_card(readiness: dict) -> None:
         st.error(f"Active fault flags: {', '.join(active_faults)}")
     else:
         st.success("Active fault flags: none")
+
+
+def _render_scenario_comparison_card(comparison: dict) -> None:
+    st.markdown("### NXQ Scenario Comparison Summary")
+    st.caption(f"Threshold profile: {comparison.get('threshold_profile', 'mission')}")
+
+    c1, c2 = st.columns(2)
+    c1.metric("Baseline readiness", comparison.get("baseline_readiness", "unknown"))
+    c2.metric("Override readiness", comparison.get("override_readiness", "unknown"))
+
+    c3, c4 = st.columns(2)
+    c3.metric("Delta power margin (W)", f"{comparison.get('delta_power_margin_w', 0.0):.3e}")
+    c4.metric("Delta stress margin", f"{comparison.get('delta_stress_margin', 0.0):.4f}")
+
+    c5, c6 = st.columns(2)
+    c5.metric("Delta thermal load (W)", f"{comparison.get('delta_thermal_load_w', 0.0):.3e}")
+    c6.metric("Delta repeat-rate (Hz)", f"{comparison.get('delta_repeat_rate_limit_hz', 0.0):.6f}")
+
+    changed_faults = sorted(comparison.get("changed_fault_flags", {}).keys())
+    st.info(f"Changed fault flags: {', '.join(changed_faults) if changed_faults else 'none'}")
+
+    best = comparison.get("best_scenario", {})
+    worst = comparison.get("worst_scenario", {})
+    st.success(f"Best scenario: {best.get('name', 'unknown')} ({best.get('readiness', 'unknown')})")
+    st.warning(f"Worst scenario: {worst.get('name', 'unknown')} ({worst.get('readiness', 'unknown')})")
 
 st.title("🚀 Mathematical Intelligence System")
 st.caption("From arithmetic to orbital mechanics — inspired by Katherine Johnson.")
@@ -495,6 +529,7 @@ with tab_warp:
                 "Coupling & Field Uniformity",
                 "Transient Pulse-Cycle Simulator",
                 "Mission Readiness Validator",
+                "Scenario Comparison Engine",
                 "Power Budget",
                 "Thermal Load",
                 "Structural Check",
@@ -512,6 +547,7 @@ with tab_warp:
             "Coupling & Field Uniformity": "nxq multi-coil coupling uniformity gradient",
             "Transient Pulse-Cycle Simulator": "nxq transient pulse cycle charge hold field shaping discharge cooldown repeat",
             "Mission Readiness Validator": "nxq mission readiness validator",
+            "Scenario Comparison Engine": "nxq scenario comparison engine",
             "Power Budget": "nxq warp power budget energy charge",
             "Thermal Load": "nxq thermal cooling radiator heat",
             "Structural Check": "nxq structural stress magnetic pressure",
@@ -555,6 +591,10 @@ with tab_warp:
                 st.markdown(str(result.answer))
                 context = getattr(result, "context", None)
                 if context:
+                    comparison = _extract_scenario_comparison(context)
+                    if comparison:
+                        st.divider()
+                        _render_scenario_comparison_card(comparison)
                     readiness = _extract_mission_readiness(context)
                     if readiness:
                         st.divider()

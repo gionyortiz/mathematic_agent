@@ -226,3 +226,60 @@ def test_nxq_parameter_overrides_reject_invalid_keys() -> None:
     expert = NXQMagneticWarpDriveExpert()
     with pytest.raises(ValueError, match="Unsupported override key"):
         expert.run_with_overrides("nxq mission readiness validator", overrides={"unknown": 1.0})
+
+
+def test_nxq_scenario_comparison_outputs_required_fields() -> None:
+    """Scenario comparison engine should provide side-by-side readiness and delta metrics."""
+    expert = NXQMagneticWarpDriveExpert()
+    comparison = expert.run_with_overrides(
+        "nxq scenario comparison engine",
+        overrides={
+            "coil_current": 1.35e7,
+            "reactor_power": 2.6e10,
+            "cooling_capacity": 8.5e9,
+            "stress_limit": 1.8e9,
+        },
+        threshold_profile="aggressive",
+    ).context["analysis"]
+
+    assert comparison["type"] == "scenario_comparison"
+    assert comparison["baseline_readiness"] in {"READY", "LIMITED", "BLOCKED"}
+    assert comparison["override_readiness"] in {"READY", "LIMITED", "BLOCKED"}
+    for key in (
+        "delta_power_margin_w",
+        "delta_stress_margin",
+        "delta_thermal_load_w",
+        "delta_repeat_rate_limit_hz",
+        "changed_fault_flags",
+        "best_scenario",
+        "worst_scenario",
+    ):
+        assert key in comparison
+
+
+def test_nxq_scenario_comparison_detects_changed_fault_flags() -> None:
+    """Strong overrides should alter fault flag state between baseline and override scenarios."""
+    expert = NXQMagneticWarpDriveExpert()
+    comparison = expert.run_with_overrides(
+        "nxq scenario comparison engine",
+        overrides={
+            "coil_current": 3.0e6,
+            "reactor_power": 5.0e10,
+            "cooling_capacity": 2.0e10,
+            "max_coil_temperature": 120.0,
+        },
+        threshold_profile="mission",
+    ).context["analysis"]
+
+    assert isinstance(comparison["changed_fault_flags"], dict)
+    valid_flags = {
+        "thermal_limit_exceeded",
+        "accumulated_heat_exceeded",
+        "power_limit_exceeded",
+        "stress_limit_exceeded",
+        "coil_temperature_exceeded",
+        "any_fault",
+    }
+    assert set(comparison["changed_fault_flags"]).issubset(valid_flags)
+    for transition in comparison["changed_fault_flags"].values():
+        assert transition["baseline"] != transition["override"]
