@@ -182,6 +182,29 @@ def _render_optimization_card(optimization: dict) -> None:
     c8.metric("Best stress margin", f"{best.get('stress_margin', 0.0):.4f}")
     c9.metric("Best repeat-rate margin (Hz)", f"{best.get('repeat_rate_margin_hz', 0.0):.6f}")
 
+    top_candidates = candidates[:3]
+    ranking_rows = []
+    for rank, candidate in enumerate(top_candidates, start=1):
+        if rank == 1:
+            reason = optimization.get("why_selected", "")
+        else:
+            reason = "Lower composite readiness score than top candidate."
+        ranking_rows.append({
+            "rank": rank,
+            "scenario name": candidate.get("name", "unknown"),
+            "readiness": candidate.get("readiness", "unknown"),
+            "readiness score": f"{candidate.get('readiness_score', 0.0):.2f}",
+            "power margin": f"{candidate.get('power_margin_w', 0.0):.3e} W",
+            "thermal margin": f"{candidate.get('thermal_margin_w', 0.0):.3e} W",
+            "stress margin": f"{candidate.get('stress_margin', 0.0):.4f}",
+            "repeat-rate margin": f"{candidate.get('repeat_rate_margin_hz', 0.0):.6f} Hz",
+            "fault count": candidate.get("fault_count", 0),
+            "why selected": reason,
+        })
+
+    st.markdown("#### Top 3 Candidate Ranking")
+    st.dataframe(ranking_rows, use_container_width=True, hide_index=True)
+
     st.success(f"Best candidate: {best.get('name', 'unknown')} ({best.get('readiness', 'unknown')})")
     st.warning(f"Worst candidate: {worst.get('name', 'unknown')} ({worst.get('readiness', 'unknown')})")
     st.info(f"Why selected: {optimization.get('why_selected', '')}")
