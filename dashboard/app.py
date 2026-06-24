@@ -403,6 +403,7 @@ with tab_warp:
     )
 
     if model_mode == "NXQ Magnetic Warp":
+        cfg = agent.nxq_magnetic_warp_drive.config
         threshold_profile = st.selectbox(
             "Threshold profile",
             ["mission", "conservative", "aggressive", "testbed"],
@@ -410,6 +411,77 @@ with tab_warp:
             key="nxq_threshold_profile",
             help="Controls readiness validator thresholds by operating mode.",
         )
+
+        use_overrides = st.checkbox("Enable parameter overrides", value=False, key="nxq_enable_overrides")
+        overrides: dict[str, float | int] = {}
+        if use_overrides:
+            with st.expander("NXQ Parameter Overrides", expanded=True):
+                c1, c2 = st.columns(2)
+                overrides["coil_current"] = c1.number_input(
+                    "Coil current (A)",
+                    min_value=1_000.0,
+                    value=float(cfg.current_a),
+                    step=100_000.0,
+                    key="nxq_override_current",
+                )
+                overrides["coil_radius"] = c2.number_input(
+                    "Coil radius (m)",
+                    min_value=0.1,
+                    value=float(cfg.coil_radius_m),
+                    step=0.5,
+                    key="nxq_override_radius",
+                )
+
+                c3, c4 = st.columns(2)
+                overrides["turn_count"] = int(
+                    c3.number_input(
+                        "Turn count (per coil)",
+                        min_value=1,
+                        value=int(cfg.turns_per_coil),
+                        step=100,
+                        key="nxq_override_turns",
+                    )
+                )
+                overrides["reactor_power"] = c4.number_input(
+                    "Reactor power (W)",
+                    min_value=1_000_000.0,
+                    value=float(cfg.available_power_w),
+                    step=100_000_000.0,
+                    key="nxq_override_power",
+                )
+
+                c5, c6 = st.columns(2)
+                overrides["cooling_capacity"] = c5.number_input(
+                    "Cooling capacity (W)",
+                    min_value=1_000_000.0,
+                    value=float(cfg.cooling_capacity_w),
+                    step=100_000_000.0,
+                    key="nxq_override_cooling",
+                )
+                overrides["max_coil_temperature"] = c6.number_input(
+                    "Max coil temperature (K)",
+                    min_value=1.0,
+                    value=float(cfg.max_coil_temperature_k),
+                    step=1.0,
+                    key="nxq_override_temp",
+                )
+
+                c7, c8 = st.columns(2)
+                overrides["stress_limit"] = c7.number_input(
+                    "Stress limit (Pa)",
+                    min_value=1_000_000.0,
+                    value=float(cfg.structural_allowable_pa),
+                    step=10_000_000.0,
+                    key="nxq_override_stress",
+                )
+                overrides["repeat_rate_target"] = c8.number_input(
+                    "Repeat-rate target (Hz)",
+                    min_value=0.0,
+                    value=float(cfg.target_repeat_rate_hz),
+                    step=0.0001,
+                    format="%.6f",
+                    key="nxq_override_repeat",
+                )
 
         warp_mode = st.radio(
             "Analysis type",
@@ -469,10 +541,16 @@ with tab_warp:
 
     if st.button("🚀 Analyze", key="warp_run"):
         query = query_input or default_query
-        if model_mode == "NXQ Magnetic Warp":
-            query = f"{query} threshold profile {threshold_profile}"
         try:
-            result = expert.run(query)
+            if model_mode == "NXQ Magnetic Warp":
+                applied_overrides = overrides if use_overrides else None
+                result = expert.run_with_overrides(
+                    query=query,
+                    overrides=applied_overrides,
+                    threshold_profile=threshold_profile,
+                )
+            else:
+                result = expert.run(query)
             if result.ok:
                 st.markdown(str(result.answer))
                 context = getattr(result, "context", None)

@@ -20,7 +20,7 @@ NXQ replaces those assumptions with:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import log, pi, sqrt, tanh
 from typing import Any
 
@@ -66,6 +66,10 @@ class NXQWarpConfiguration:
     limited_uniformity_sigma_over_mean: float = 0.25
     min_geometry_compatibility_score_ready: float = 0.70
     min_geometry_compatibility_score_limited: float = 0.45
+    cooling_capacity_w: float = 7.0e9
+    max_coil_temperature_k: float = 88.0
+    coolant_base_temperature_k: float = 65.0
+    target_repeat_rate_hz: float = 0.0
 
     @property
     def bubble_radius_m(self) -> float:
@@ -83,6 +87,40 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         "delivery, and field-gradient control."
     )
     READINESS_PROFILES = {"testbed", "conservative", "aggressive", "mission"}
+    OVERRIDE_KEY_MAP = {
+        "coil_current": "current_a",
+        "coil_current_a": "current_a",
+        "current_a": "current_a",
+        "coil_radius": "coil_radius_m",
+        "coil_radius_m": "coil_radius_m",
+        "turn_count": "turns_per_coil",
+        "turn_count_per_coil": "turns_per_coil",
+        "turns_per_coil": "turns_per_coil",
+        "reactor_power": "available_power_w",
+        "reactor_power_w": "available_power_w",
+        "available_power_w": "available_power_w",
+        "cooling_capacity": "cooling_capacity_w",
+        "cooling_capacity_w": "cooling_capacity_w",
+        "max_coil_temperature": "max_coil_temperature_k",
+        "max_coil_temperature_k": "max_coil_temperature_k",
+        "stress_limit": "structural_allowable_pa",
+        "stress_limit_pa": "structural_allowable_pa",
+        "structural_allowable_pa": "structural_allowable_pa",
+        "repeat_rate_target": "target_repeat_rate_hz",
+        "repeat_rate_target_hz": "target_repeat_rate_hz",
+        "target_repeat_rate_hz": "target_repeat_rate_hz",
+    }
+
+    OVERRIDE_RULES = {
+        "current_a": (1.0, 1.0e9, float),
+        "coil_radius_m": (0.1, 2.0e3, float),
+        "turns_per_coil": (1.0, 5.0e7, int),
+        "available_power_w": (1.0e3, 1.0e15, float),
+        "cooling_capacity_w": (1.0e3, 1.0e15, float),
+        "max_coil_temperature_k": (1.0, 1.0e4, float),
+        "structural_allowable_pa": (1.0e3, 1.0e13, float),
+        "target_repeat_rate_hz": (0.0, 1.0e6, float),
+    }
 
     def __init__(self, config: NXQWarpConfiguration | None = None) -> None:
         super().__init__()
@@ -171,6 +209,63 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "analysis": context_data,
         })
         return result
+
+    def _normalize_overrides(self, overrides: dict[str, Any] | None) -> dict[str, Any]:
+        if not overrides:
+            return {}
+
+        normalized: dict[str, Any] = {}
+        for key, value in overrides.items():
+            if value is None:
+                continue
+            source_key = str(key).strip().lower()
+            if source_key not in self.OVERRIDE_KEY_MAP:
+                raise ValueError(f"Unsupported override key: {key}")
+
+            target_key = self.OVERRIDE_KEY_MAP[source_key]
+            minimum, maximum, cast_type = self.OVERRIDE_RULES[target_key]
+
+            try:
+                numeric_value = float(value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Override '{key}' must be numeric") from exc
+
+            if numeric_value < minimum or numeric_value > maximum:
+                raise ValueError(
+                    f"Override '{key}' out of range [{minimum}, {maximum}]"
+                )
+
+            normalized[target_key] = int(round(numeric_value)) if cast_type is int else float(numeric_value)
+
+        return normalized
+
+    def run_with_overrides(
+        self,
+        query: str,
+        overrides: dict[str, Any] | None = None,
+        threshold_profile: str | None = None,
+    ) -> ExpertResult:
+        profile = self._normalize_threshold_profile(threshold_profile)
+        normalized_overrides = self._normalize_overrides(overrides)
+        augmented_query = query
+        if threshold_profile:
+            augmented_query = f"{query} threshold profile {profile}"
+
+        original_config = self.config
+        try:
+            if normalized_overrides:
+                self.config = replace(self.config, **normalized_overrides)
+
+            result = self.run(augmented_query)
+            context = getattr(result, "context", None)
+            if context is not None:
+                context["override_system"] = {
+                    "applied_overrides": normalized_overrides,
+                    "threshold_profile": profile,
+                }
+            return result
+        finally:
+            self.config = original_config
 
     def model_identity(self) -> dict[str, Any]:
         return {
@@ -364,7 +459,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             thermal_data["waste_heat_gw"] * 1e9,
         )
 
-        cooling_rejection_w = thermal_data["waste_heat_gw"] * 1e9
+        cooling_rejection_w = min(thermal_data["waste_heat_gw"] * 1e9, cfg.cooling_capacity_w)
         net_cooldown_w = max(cooling_rejection_w - (i0 * i0 * r_series), 1e-9)
         cooldown_time_s = max(total_heat_per_pulse_j / net_cooldown_w, 0.0)
 
@@ -389,6 +484,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             })
 
         coolant_delta_k = accumulated_heat_j / max(cfg.thermal_capacity_j_per_k, 1e-9)
+        estimated_peak_coil_temperature_k = cfg.coolant_base_temperature_k + coolant_delta_k
         cooldown_margin_w = net_cooldown_w - (total_heat_per_pulse_j / max(cycle_time_s, 1e-9))
         reactor_recharge_demand_w = energy_per_pulse_j / max(charge_time_s, 1e-9)
 
@@ -397,6 +493,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "accumulated_heat_exceeded": accumulated_heat_j > cfg.max_accumulated_heat_j,
             "power_limit_exceeded": reactor_recharge_demand_w > cfg.available_power_w,
             "stress_limit_exceeded": structural_data["simple_pressure_safety_factor"] < cfg.min_structural_safety_factor,
+            "coil_temperature_exceeded": estimated_peak_coil_temperature_k > cfg.max_coil_temperature_k,
         }
         fault_flags["any_fault"] = any(fault_flags.values())
 
@@ -436,7 +533,11 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "reactor_recharge_demand_w": reactor_recharge_demand_w,
             "repeat_rate_hz": repeat_rate_hz,
             "safe_repeat_rate_limit_hz": safe_repeat_rate_limit_hz,
+            "target_repeat_rate_hz": cfg.target_repeat_rate_hz,
+            "cooling_capacity_w": cfg.cooling_capacity_w,
             "estimated_coolant_delta_k": coolant_delta_k,
+            "estimated_peak_coil_temperature_k": estimated_peak_coil_temperature_k,
+            "max_coil_temperature_k": cfg.max_coil_temperature_k,
             "cycle_log": cycle_log,
             "fault_flags": fault_flags,
         }
@@ -669,10 +770,11 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         )
 
         repeat_rate_limit = pulse["safe_repeat_rate_limit_hz"]
+        required_repeat_rate_hz = max(thresholds["minimum_mission_repeat_rate_hz"], cfg.target_repeat_rate_hz)
         repeat_state = self._grade_state_from_thresholds(
             repeat_rate_limit,
-            thresholds["minimum_mission_repeat_rate_hz"],
-            thresholds["limited_repeat_rate_fraction"] * thresholds["minimum_mission_repeat_rate_hz"],
+            required_repeat_rate_hz,
+            thresholds["limited_repeat_rate_fraction"] * required_repeat_rate_hz,
         )
 
         wall_profile = geometry["wall_profile_samples"]
@@ -718,7 +820,8 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "pulse_repeat_rate_limit": {
                 "state": repeat_state,
                 "safe_repeat_rate_limit_hz": repeat_rate_limit,
-                "minimum_required_hz": thresholds["minimum_mission_repeat_rate_hz"],
+                "minimum_required_hz": required_repeat_rate_hz,
+                "target_repeat_rate_hz": cfg.target_repeat_rate_hz,
             },
             "alcubierre_geometry_reference": {
                 "state": geometry_state,

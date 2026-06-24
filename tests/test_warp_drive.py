@@ -193,3 +193,36 @@ def test_nxq_mission_readiness_threshold_profiles_affect_threshold_set() -> None
     assert aggressive["threshold_profile"] == "aggressive"
     assert conservative["thresholds"]["min_structural_safety_factor"] > aggressive["thresholds"]["min_structural_safety_factor"]
     assert conservative["thresholds"]["minimum_mission_repeat_rate_hz"] > aggressive["thresholds"]["minimum_mission_repeat_rate_hz"]
+
+
+def test_nxq_parameter_overrides_apply_to_readiness_context() -> None:
+    """run_with_overrides should apply custom parameters and expose them in context metadata."""
+    expert = NXQMagneticWarpDriveExpert()
+    result = expert.run_with_overrides(
+        "nxq mission readiness validator",
+        overrides={
+            "coil_current": 1.3e7,
+            "coil_radius": 15.0,
+            "turn_count": 60000,
+            "reactor_power": 2.4e10,
+            "cooling_capacity": 8.5e9,
+            "max_coil_temperature": 92.0,
+            "stress_limit": 1.8e9,
+            "repeat_rate_target": 0.0002,
+        },
+        threshold_profile="mission",
+    )
+    readiness = result.context["analysis"]
+    overrides = result.context["override_system"]["applied_overrides"]
+
+    assert readiness["type"] == "mission_readiness"
+    assert overrides["current_a"] == 1.3e7
+    assert overrides["turns_per_coil"] == 60000
+    assert readiness["assessments"]["pulse_repeat_rate_limit"]["minimum_required_hz"] >= 0.0002
+
+
+def test_nxq_parameter_overrides_reject_invalid_keys() -> None:
+    """run_with_overrides should reject unsupported override keys."""
+    expert = NXQMagneticWarpDriveExpert()
+    with pytest.raises(ValueError, match="Unsupported override key"):
+        expert.run_with_overrides("nxq mission readiness validator", overrides={"unknown": 1.0})

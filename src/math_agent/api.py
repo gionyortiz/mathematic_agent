@@ -221,9 +221,43 @@ class WarpDriveQuery(BaseModel):
     query: str
 
 
+class NXQParameterOverrides(BaseModel):
+    coil_current: Optional[float] = None
+    coil_radius: Optional[float] = None
+    turn_count: Optional[int] = None
+    reactor_power: Optional[float] = None
+    cooling_capacity: Optional[float] = None
+    max_coil_temperature: Optional[float] = None
+    stress_limit: Optional[float] = None
+    repeat_rate_target: Optional[float] = None
+
+
+class NXQWarpRequest(BaseModel):
+    query: Optional[str] = None
+    profile: Optional[str] = None
+    overrides: Optional[NXQParameterOverrides] = None
+
+
 class WarpReadinessRequest(BaseModel):
     query: Optional[str] = None
     profile: str = "mission"
+    overrides: Optional[NXQParameterOverrides] = None
+
+
+def _validate_threshold_profile(profile: str | None) -> str:
+    if not profile:
+        return "mission"
+    normalized = profile.strip().lower()
+    if normalized not in {"testbed", "conservative", "aggressive", "mission"}:
+        raise HTTPException(status_code=400, detail="Invalid profile. Use testbed, conservative, aggressive, or mission.")
+    return normalized
+
+
+def _resolve_overrides(overrides: NXQParameterOverrides | None) -> dict[str, Any] | None:
+    if not overrides:
+        return None
+    payload = overrides.model_dump(exclude_none=True)
+    return payload or None
 
 
 def _expert_payload(result: Any) -> dict:
@@ -238,8 +272,18 @@ def _expert_payload(result: Any) -> dict:
 
 
 @app.post("/warp-drive/nxq")
-def warp_drive_nxq(req: WarpDriveQuery) -> dict:
-    result = agent.nxq_magnetic_warp_drive.run(req.query or "nxq magnetic warp overview")
+def warp_drive_nxq(req: NXQWarpRequest) -> dict:
+    profile = _validate_threshold_profile(req.profile)
+    overrides = _resolve_overrides(req.overrides)
+    query = req.query or "nxq magnetic warp overview"
+    try:
+        result = agent.nxq_magnetic_warp_drive.run_with_overrides(
+            query=query,
+            overrides=overrides,
+            threshold_profile=profile,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return _expert_payload(result)
 
 
@@ -281,12 +325,18 @@ def warp_drive_overview(req: WarpDriveQuery) -> dict:
 
 @app.post("/warp-drive/nxq/readiness")
 def warp_drive_nxq_readiness(req: WarpReadinessRequest) -> dict:
-    profile = (req.profile or "mission").strip().lower()
-    if profile not in {"testbed", "conservative", "aggressive", "mission"}:
-        raise HTTPException(status_code=400, detail="Invalid profile. Use testbed, conservative, aggressive, or mission.")
-
+    profile = _validate_threshold_profile(req.profile)
+    overrides = _resolve_overrides(req.overrides)
     base_query = req.query or "nxq mission readiness validator"
-    result = agent.nxq_magnetic_warp_drive.run(f"{base_query} threshold profile {profile}")
+    try:
+        result = agent.nxq_magnetic_warp_drive.run_with_overrides(
+            query=base_query,
+            overrides=overrides,
+            threshold_profile=profile,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
     payload = _expert_payload(result)
     analysis = payload.get("context", {}).get("analysis", {})
 
