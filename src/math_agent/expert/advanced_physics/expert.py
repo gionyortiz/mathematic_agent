@@ -59,6 +59,13 @@ class NXQWarpConfiguration:
     thermal_peak_limit_w: float = 9.0e9
     max_accumulated_heat_j: float = 1.2e11
     min_structural_safety_factor: float = 2.0
+    minimum_mission_repeat_rate_hz: float = 1.0e-4
+    max_discharge_time_constant_s: float = 10_000.0
+    max_dump_power_fraction_of_available: float = 0.35
+    max_uniformity_sigma_over_mean: float = 0.12
+    limited_uniformity_sigma_over_mean: float = 0.25
+    min_geometry_compatibility_score_ready: float = 0.70
+    min_geometry_compatibility_score_limited: float = 0.45
 
     @property
     def bubble_radius_m(self) -> float:
@@ -126,6 +133,9 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         elif mode == "power":
             context = self.power_analysis(cfg)
             answer = self._format_power(context)
+        elif mode == "mission_readiness":
+            context = self.mission_readiness_analysis(cfg)
+            answer = self._format_mission_readiness(context)
         else:
             context = self.full_system_analysis(cfg)
             answer = self._format_overview(context)
@@ -490,10 +500,177 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "power": self.power_analysis(cfg),
             "thermal": self.thermal_analysis(cfg),
             "structural": self.structural_analysis(cfg),
+            "mission_readiness": self.mission_readiness_analysis(cfg),
+        }
+
+    @staticmethod
+    def _grade_state_from_thresholds(value: float, ready_min: float, limited_min: float) -> str:
+        if value >= ready_min:
+            return "READY"
+        if value >= limited_min:
+            return "LIMITED"
+        return "BLOCKED"
+
+    @staticmethod
+    def _state_rank(state: str) -> int:
+        ranks = {"READY": 0, "LIMITED": 1, "BLOCKED": 2}
+        return ranks.get(state, 2)
+
+    def mission_readiness_analysis(self, cfg: NXQWarpConfiguration) -> dict[str, Any]:
+        power = self.power_analysis(cfg)
+        structural = self.structural_analysis(cfg)
+        thermal = self.thermal_analysis(cfg)
+        discharge = self.discharge_analysis(cfg)
+        coupling = self.coupling_analysis(cfg)
+        pulse = self.transient_pulse_cycle_analysis(cfg)
+        geometry = self.geometry_analysis(cfg)
+
+        power_margin_w = power["power_margin_gw"] * 1e9
+        if power_margin_w > 0.10 * cfg.available_power_w:
+            power_state = "READY"
+        elif power_margin_w > 0.0:
+            power_state = "LIMITED"
+        else:
+            power_state = "BLOCKED"
+
+        structural_sf = structural["simple_pressure_safety_factor"]
+        structural_state = self._grade_state_from_thresholds(
+            structural_sf,
+            cfg.min_structural_safety_factor,
+            1.2,
+        )
+
+        heat_ratio = pulse["accumulated_heat_j"] / max(cfg.max_accumulated_heat_j, 1e-9)
+        if heat_ratio <= 0.70:
+            accumulation_state = "READY"
+        elif heat_ratio <= 1.0:
+            accumulation_state = "LIMITED"
+        else:
+            accumulation_state = "BLOCKED"
+
+        cooldown_margin_w = pulse["cooldown_margin_w"]
+        if cooldown_margin_w > 0.15 * cfg.thermal_peak_limit_w:
+            cooldown_state = "READY"
+        elif cooldown_margin_w > 0.0:
+            cooldown_state = "LIMITED"
+        else:
+            cooldown_state = "BLOCKED"
+
+        dump_power_limit = cfg.max_dump_power_fraction_of_available * cfg.available_power_w
+        if discharge["time_constant_s"] <= cfg.max_discharge_time_constant_s and discharge["peak_dump_power_w"] <= dump_power_limit:
+            discharge_state = "READY"
+        elif discharge["time_constant_s"] <= (2.0 * cfg.max_discharge_time_constant_s) and discharge["peak_dump_power_w"] <= (1.2 * dump_power_limit):
+            discharge_state = "LIMITED"
+        else:
+            discharge_state = "BLOCKED"
+
+        uniformity = coupling["field_uniformity_sigma_over_mean"]
+        coupling_state = self._grade_state_from_thresholds(
+            -uniformity,
+            -cfg.max_uniformity_sigma_over_mean,
+            -cfg.limited_uniformity_sigma_over_mean,
+        )
+
+        repeat_rate_limit = pulse["safe_repeat_rate_limit_hz"]
+        repeat_state = self._grade_state_from_thresholds(
+            repeat_rate_limit,
+            cfg.minimum_mission_repeat_rate_hz,
+            0.25 * cfg.minimum_mission_repeat_rate_hz,
+        )
+
+        wall_profile = geometry["wall_profile_samples"]
+        boundary_reference = abs(wall_profile[-1]["shape_f"]) if wall_profile else 1.0
+        clearance_score = min(max(geometry["clearance_each_side_m"] / 20.0, 0.0), 1.0)
+        multiplier_score = min(max(geometry["effective_geometry_multiplier"] / 40.0, 0.0), 1.0)
+        wall_decay_score = min(max(1.0 - boundary_reference, 0.0), 1.0)
+        geometry_compatibility_score = 0.4 * clearance_score + 0.4 * multiplier_score + 0.2 * wall_decay_score
+        geometry_state = self._grade_state_from_thresholds(
+            geometry_compatibility_score,
+            cfg.min_geometry_compatibility_score_ready,
+            cfg.min_geometry_compatibility_score_limited,
+        )
+
+        assessments = {
+            "power_margin": {
+                "state": power_state,
+                "power_margin_w": power_margin_w,
+            },
+            "coil_stress": {
+                "state": structural_state,
+                "safety_factor": structural_sf,
+            },
+            "thermal_accumulation": {
+                "state": accumulation_state,
+                "accumulated_heat_j": pulse["accumulated_heat_j"],
+                "max_accumulated_heat_j": cfg.max_accumulated_heat_j,
+                "ratio": heat_ratio,
+            },
+            "cooldown_capacity": {
+                "state": cooldown_state,
+                "cooldown_margin_w": cooldown_margin_w,
+            },
+            "discharge_safety": {
+                "state": discharge_state,
+                "time_constant_s": discharge["time_constant_s"],
+                "peak_dump_power_w": discharge["peak_dump_power_w"],
+            },
+            "coupling_uniformity": {
+                "state": coupling_state,
+                "uniformity_sigma_over_mean": uniformity,
+            },
+            "pulse_repeat_rate_limit": {
+                "state": repeat_state,
+                "safe_repeat_rate_limit_hz": repeat_rate_limit,
+                "minimum_required_hz": cfg.minimum_mission_repeat_rate_hz,
+            },
+            "alcubierre_geometry_reference": {
+                "state": geometry_state,
+                "compatibility_score": geometry_compatibility_score,
+                "clearance_each_side_m": geometry["clearance_each_side_m"],
+                "effective_geometry_multiplier": geometry["effective_geometry_multiplier"],
+                "math_only_reference": True,
+            },
+        }
+
+        if pulse["fault_flags"]["any_fault"]:
+            readiness = "BLOCKED"
+        else:
+            worst_state = max((item["state"] for item in assessments.values()), key=self._state_rank)
+            readiness = worst_state
+
+        blocking_factors = [name for name, item in assessments.items() if item["state"] == "BLOCKED"]
+        limiting_factors = [name for name, item in assessments.items() if item["state"] == "LIMITED"]
+
+        return {
+            "type": "mission_readiness",
+            "readiness": readiness,
+            "assessments": assessments,
+            "blocking_factors": blocking_factors,
+            "limiting_factors": limiting_factors,
+            "fault_flags": pulse["fault_flags"],
+            "source_snapshots": {
+                "power": power,
+                "structural": structural,
+                "thermal": thermal,
+                "discharge": discharge,
+                "coupling": coupling,
+                "pulse_cycle": {
+                    "safe_repeat_rate_limit_hz": pulse["safe_repeat_rate_limit_hz"],
+                    "accumulated_heat_j": pulse["accumulated_heat_j"],
+                    "cooldown_margin_w": pulse["cooldown_margin_w"],
+                    "reactor_recharge_demand_w": pulse["reactor_recharge_demand_w"],
+                },
+                "geometry": {
+                    "clearance_each_side_m": geometry["clearance_each_side_m"],
+                    "effective_geometry_multiplier": geometry["effective_geometry_multiplier"],
+                },
+            },
         }
 
     def _classify_query(self, query: str) -> str:
         q = query.lower()
+        if any(x in q for x in ("mission readiness", "readiness validator", "readiness", "go/no-go", "go no-go", "go-no-go")):
+            return "mission_readiness"
         if any(x in q for x in ("geometry", "bubble", "shape", "metric", "contraction", "expansion")):
             return "geometry"
         if any(x in q for x in ("pulse", "cycle", "repeat-rate", "repeat rate", "cooldown", "field shaping", "transient")):
@@ -640,6 +817,16 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             f"- Reactor recharge demand: {data['reactor_recharge_demand_w']:.3e} W\n"
             f"- Safe repeat-rate limit: {data['safe_repeat_rate_limit_hz']:.4f} Hz\n"
             f"- Fault flags: {data['fault_flags']}"
+        )
+
+    def _format_mission_readiness(self, data: dict[str, Any]) -> str:
+        return (
+            "# NXQ Mission Readiness Validator\n\n"
+            f"- Readiness: {data['readiness']}\n"
+            f"- Blocking factors: {', '.join(data['blocking_factors']) if data['blocking_factors'] else 'none'}\n"
+            f"- Limiting factors: {', '.join(data['limiting_factors']) if data['limiting_factors'] else 'none'}\n"
+            f"- Fault flags: {data['fault_flags']}\n"
+            "- Alcubierre geometry is treated as math-only compatibility reference."
         )
 
 

@@ -145,3 +145,39 @@ def test_nxq_transient_pulse_cycle_fault_flags() -> None:
     flags = pulse["fault_flags"]
     assert flags["any_fault"] is True
     assert any(flags[key] for key in ("thermal_limit_exceeded", "power_limit_exceeded", "stress_limit_exceeded"))
+
+
+def test_nxq_mission_readiness_validator_outputs(agent: MathAgent) -> None:
+    """Mission readiness validator should expose all required readiness dimensions."""
+    readiness = agent.nxq_magnetic_warp_drive.run("nxq mission readiness validator").context["analysis"]
+    assert readiness["type"] == "mission_readiness"
+    assert readiness["readiness"] in {"READY", "LIMITED", "BLOCKED"}
+
+    assessments = readiness["assessments"]
+    required_keys = {
+        "power_margin",
+        "coil_stress",
+        "thermal_accumulation",
+        "cooldown_capacity",
+        "discharge_safety",
+        "coupling_uniformity",
+        "pulse_repeat_rate_limit",
+        "alcubierre_geometry_reference",
+    }
+    assert required_keys.issubset(set(assessments))
+    assert assessments["alcubierre_geometry_reference"]["math_only_reference"] is True
+
+
+def test_nxq_mission_readiness_blocked_when_faulted() -> None:
+    """Mission readiness should be BLOCKED when critical power/thermal/stress limits are violated."""
+    constrained = NXQWarpConfiguration(
+        available_power_w=2.0e8,
+        thermal_peak_limit_w=1.0e7,
+        max_accumulated_heat_j=1.0e8,
+        structural_allowable_pa=1.0e7,
+        target_recharge_time_s=30.0,
+    )
+    expert = NXQMagneticWarpDriveExpert(config=constrained)
+    readiness = expert.run("nxq mission readiness validator").context["analysis"]
+    assert readiness["readiness"] == "BLOCKED"
+    assert readiness["fault_flags"]["any_fault"] is True
