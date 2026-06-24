@@ -21,6 +21,7 @@ class Route:
 
 # (regex, module, operation) ordered by specificity.
 _RULES: List[Tuple[str, str, str]] = [
+    (r"\b(warp drive|warp metric|alcubierre|negative energy|exotic matter|hawking|bubble)\b", "advanced_physics", "warp_drive"),
     (r"\b(monte\s*carlo|montecarlo|stochastic simulation|random sampling)\b", "monte_carlo", "estimate_pi"),
     (r"\b(reentry|re-entry)\b", "orbital_mechanics", "reentry_angle"),
     (r"\b(hohmann|transfer orbit)\b", "orbital_mechanics", "hohmann_transfer"),

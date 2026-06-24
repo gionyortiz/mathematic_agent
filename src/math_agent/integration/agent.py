@@ -18,6 +18,7 @@ from ..applied.monte_carlo import MonteCarlo
 from ..applied.orbital_mechanics import OrbitalMechanics
 from ..applied.orbit_propagator import OrbitPropagator
 from ..applied.rsa import RSA
+from ..expert.advanced_physics import AdvancedPhysicsExpert
 from ..core.algebra import Algebra
 from ..core.arithmetic import Arithmetic
 from ..core.combinatorics import Combinatorics
@@ -63,6 +64,7 @@ class MathAgent:
         self.orbital = OrbitalMechanics()
         self.propagator = OrbitPropagator()
         self.load_system = load_preset  # build an NBodySimulator from a preset name
+        self.advanced_physics = AdvancedPhysicsExpert()  # warp drive & theoretical physics
         # Integration
         self.router = Router()
         self.intent = IntentClassifier()
@@ -85,6 +87,7 @@ class MathAgent:
             "rsa": self.rsa,
             "monte_carlo": self.monte_carlo,
             "orbital_mechanics": self.orbital,
+            "advanced_physics": self.advanced_physics,
         }
 
     def set_mode(self, mode: str) -> None:

@@ -20,8 +20,8 @@ agent = MathAgent()
 st.title("🚀 Mathematical Intelligence System")
 st.caption("From arithmetic to orbital mechanics — inspired by Katherine Johnson.")
 
-tab_solve, tab_calc, tab_orbit, tab_rsa, tab_mc = st.tabs(
-    ["🧠 NL Solver", "∫ Calculus", "🛰️ Orbit Lab", "🔐 RSA", "🎲 Monte Carlo Lab"]
+tab_solve, tab_calc, tab_orbit, tab_rsa, tab_mc, tab_warp = st.tabs(
+    ["🧠 NL Solver", "∫ Calculus", "🛰️ Orbit Lab", "🔐 RSA", "🎲 Monte Carlo Lab", "🌌 Warp Drive Lab"]
 )
 
 with tab_solve:
@@ -327,3 +327,60 @@ with tab_mc:
             st.metric("Standard error", f"{result['standard_error']:.6f}")
             st.metric("95% CI", f"[{result['ci95'][0]:.6f}, {result['ci95'][1]:.6f}]")
             st.json(result)
+
+
+with tab_warp:
+    st.subheader("🌌 Warp Drive Physics Lab")
+    st.caption("Theoretical spacetime engineering: Alcubierre metric, exotic matter, and stability analysis.")
+
+    warp_mode = st.radio(
+        "Analysis type",
+        [
+            "Alcubierre Metric",
+            "Negative Energy Density",
+            "Hawking Stability",
+            "Bubble Geometry",
+            "Complete Overview",
+        ],
+        horizontal=True,
+    )
+
+    query_input = st.text_input(
+        "Custom query (optional)",
+        placeholder="e.g., 'analyze warp drive contraction profile'",
+        key="warp_query",
+    )
+
+    if st.button("🚀 Analyze", key="warp_run"):
+        query = query_input or warp_mode
+        try:
+            result = agent.advanced_physics.run(query)
+            if result.ok:
+                st.markdown(result.answer)
+                if result.context:
+                    st.divider()
+                    with st.expander("📊 Technical Context"):
+                        st.json(result.context)
+            else:
+                st.error(f"Analysis failed: {result.answer}")
+        except Exception as e:
+            st.error(f"Error during warp drive analysis: {str(e)}")
+
+    st.divider()
+    st.info(
+        """
+        **Warp Drive Primer:**
+        
+        The Alcubierre metric enables FTL travel by contracting spacetime ahead of a craft
+        and expanding it behind. No local acceleration exceeds *c*, so causality is preserved
+        in the interior.
+        
+        **Key Challenges:**
+        - **Exotic matter:** Requires negative energy density (unknown source)
+        - **Hawking evaporation:** Quantum instability likely destroys bubble in microseconds
+        - **Thermodynamic paradox:** Energy cost scales poorly (approaches infinity for v → c)
+        - **Causality:** Warp + boost creates closed timelike curves (time travel paradoxes)
+        
+        **Current Status:** Purely theoretical. No experimental pathway.
+        """
+    )

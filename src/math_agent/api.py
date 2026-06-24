@@ -215,3 +215,37 @@ def monte_carlo_option_price(req: OptionPricingRequest) -> dict:
         antithetic=req.antithetic,
         seed=req.seed,
     )
+
+
+class WarpDriveQuery(BaseModel):
+    query: str
+
+
+@app.post("/warp-drive/alcubierre")
+def warp_drive_alcubierre(req: WarpDriveQuery) -> dict:
+    result = agent.advanced_physics.run(req.query or "alcubierre metric", mode="alcubierre")
+    return {"ok": result.ok, "answer": result.answer, "context": result.context}
+
+
+@app.post("/warp-drive/energy")
+def warp_drive_energy(req: WarpDriveQuery) -> dict:
+    result = agent.advanced_physics.run(req.query or "negative energy density", mode="energy")
+    return {"ok": result.ok, "answer": result.answer, "context": result.context}
+
+
+@app.post("/warp-drive/stability")
+def warp_drive_stability(req: WarpDriveQuery) -> dict:
+    result = agent.advanced_physics.run(req.query or "hawking radiation stability", mode="stability")
+    return {"ok": result.ok, "answer": result.answer, "context": result.context}
+
+
+@app.post("/warp-drive/geometry")
+def warp_drive_geometry(req: WarpDriveQuery) -> dict:
+    result = agent.advanced_physics.run(req.query or "bubble geometry", mode="geometry")
+    return {"ok": result.ok, "answer": result.answer, "context": result.context}
+
+
+@app.post("/warp-drive/overview")
+def warp_drive_overview(req: WarpDriveQuery) -> dict:
+    result = agent.advanced_physics.run(req.query or "warp drive overview", mode="overview")
+    return {"ok": result.ok, "answer": result.answer, "context": result.context}
