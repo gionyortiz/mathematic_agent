@@ -49,6 +49,60 @@ class RSARequest(BaseModel):
     bits: int = 256
 
 
+class MonteCarloPiRequest(BaseModel):
+    samples: int = 100000
+    seed: Optional[int] = None
+
+
+class MonteCarloIntegralRequest(BaseModel):
+    expression: str
+    a: float
+    b: float
+    samples: int = 100000
+    seed: Optional[int] = None
+
+
+class MonteCarloWalkRequest(BaseModel):
+    steps: int = 100
+    trials: int = 10000
+    seed: Optional[int] = None
+
+
+class MonteCarloAntitheticIntegralRequest(BaseModel):
+    expression: str
+    a: float
+    b: float
+    pairs: int = 50000
+    seed: Optional[int] = None
+
+
+class MonteCarlo2DWalkRequest(BaseModel):
+    steps: int = 100
+    trials: int = 10000
+    sample_paths: int = 25
+    seed: Optional[int] = None
+
+
+class BrownianRequest(BaseModel):
+    horizon: float = 1.0
+    steps: int = 500
+    paths: int = 2000
+    sample_paths: int = 25
+    seed: Optional[int] = None
+
+
+class OptionPricingRequest(BaseModel):
+    s0: float
+    strike: float
+    maturity: float
+    rate: float
+    sigma: float
+    paths: int = 200000
+    option_type: str = "call"
+    antithetic: bool = True
+    seed: Optional[int] = None
+
+
 @app.get("/")
 def root() -> dict:
     return {"agent": "Mathematical Intelligence System", "version": "1.0.0", "status": "online"}
@@ -93,3 +147,71 @@ def rsa_demo(req: RSARequest) -> dict:
     cipher: List[int] = agent.rsa.encrypt_text(req.text, keys.public)
     recovered = agent.rsa.decrypt_text(cipher, keys.private)
     return {"public_key": keys.public, "cipher": cipher, "recovered": recovered}
+
+
+@app.post("/monte-carlo/pi")
+def monte_carlo_pi(req: MonteCarloPiRequest) -> dict:
+    return agent.monte_carlo.estimate_pi(samples=req.samples, seed=req.seed)
+
+
+@app.post("/monte-carlo/integral")
+def monte_carlo_integral(req: MonteCarloIntegralRequest) -> dict:
+    return agent.monte_carlo.integrate(
+        expression=req.expression,
+        a=req.a,
+        b=req.b,
+        samples=req.samples,
+        seed=req.seed,
+    )
+
+
+@app.post("/monte-carlo/random-walk")
+def monte_carlo_random_walk(req: MonteCarloWalkRequest) -> dict:
+    return agent.monte_carlo.random_walk_1d(steps=req.steps, trials=req.trials, seed=req.seed)
+
+
+@app.post("/monte-carlo/integral-antithetic")
+def monte_carlo_integral_antithetic(req: MonteCarloAntitheticIntegralRequest) -> dict:
+    return agent.monte_carlo.integrate_antithetic(
+        expression=req.expression,
+        a=req.a,
+        b=req.b,
+        pairs=req.pairs,
+        seed=req.seed,
+    )
+
+
+@app.post("/monte-carlo/random-walk-2d")
+def monte_carlo_random_walk_2d(req: MonteCarlo2DWalkRequest) -> dict:
+    return agent.monte_carlo.random_walk_2d_diagnostics(
+        steps=req.steps,
+        trials=req.trials,
+        sample_paths=req.sample_paths,
+        seed=req.seed,
+    )
+
+
+@app.post("/monte-carlo/brownian-1d")
+def monte_carlo_brownian_1d(req: BrownianRequest) -> dict:
+    return agent.monte_carlo.brownian_motion_1d(
+        horizon=req.horizon,
+        steps=req.steps,
+        paths=req.paths,
+        sample_paths=req.sample_paths,
+        seed=req.seed,
+    )
+
+
+@app.post("/monte-carlo/option-price")
+def monte_carlo_option_price(req: OptionPricingRequest) -> dict:
+    return agent.monte_carlo.black_scholes_option_price_mc(
+        s0=req.s0,
+        strike=req.strike,
+        maturity=req.maturity,
+        rate=req.rate,
+        sigma=req.sigma,
+        paths=req.paths,
+        option_type=req.option_type,
+        antithetic=req.antithetic,
+        seed=req.seed,
+    )

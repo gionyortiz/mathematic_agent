@@ -6,7 +6,9 @@ Run with:
 
 from __future__ import annotations
 
+import matplotlib.pyplot as plt
 import streamlit as st
+import sympy as sp
 
 from math_agent import MathAgent
 from math_agent.viz import plots
@@ -18,8 +20,8 @@ agent = MathAgent()
 st.title("🚀 Mathematical Intelligence System")
 st.caption("From arithmetic to orbital mechanics — inspired by Katherine Johnson.")
 
-tab_solve, tab_calc, tab_orbit, tab_rsa = st.tabs(
-    ["🧠 NL Solver", "∫ Calculus", "🛰️ Orbit Lab", "🔐 RSA"]
+tab_solve, tab_calc, tab_orbit, tab_rsa, tab_mc = st.tabs(
+    ["🧠 NL Solver", "∫ Calculus", "🛰️ Orbit Lab", "🔐 RSA", "🎲 Monte Carlo Lab"]
 )
 
 with tab_solve:
@@ -64,3 +66,264 @@ with tab_rsa:
         st.write("**Cipher:**", cipher)
         st.write("**Recovered:**", recovered)
         st.warning("Textbook RSA — for production use OAEP padding (cryptography / PyCryptodome).")
+
+with tab_mc:
+    st.subheader("Monte Carlo Simulation Lab")
+    st.caption("Robust stochastic simulation with convergence diagnostics and uncertainty intervals.")
+
+    mc_mode = st.radio(
+        "Simulation type",
+        [
+            "Pi Estimation",
+            "Integral Estimation",
+            "Integral (Antithetic Variates)",
+            "1D Random Walk",
+            "2D Random Walk",
+            "1D Brownian Motion",
+            "Black-Scholes Option Pricing",
+        ],
+        horizontal=True,
+    )
+
+    if mc_mode == "Pi Estimation":
+        col1, col2, col3 = st.columns(3)
+        samples = col1.number_input("Samples", min_value=1000, max_value=2_000_000, value=200000, step=1000)
+        batch_size = col2.number_input("Convergence checkpoint", min_value=100, max_value=200000, value=5000, step=100)
+        seed = col3.number_input("Seed", min_value=0, max_value=2_000_000_000, value=42, step=1)
+
+        if st.button("Run Monte Carlo Pi", key="mc_pi_run"):
+            result = agent.monte_carlo.estimate_pi_convergence(
+                samples=int(samples),
+                batch_size=int(batch_size),
+                seed=int(seed),
+            )
+            st.metric("Estimated π", f"{result['pi_estimate']:.8f}")
+            st.metric("Absolute Error", f"{abs(result['pi_estimate'] - sp.pi.evalf()):.8f}")
+            st.metric("95% CI", f"[{result['ci95'][0]:.8f}, {result['ci95'][1]:.8f}]")
+
+            fig, ax = plt.subplots(figsize=(9, 4.5))
+            ax.plot(result["checkpoints"], result["estimates"], label="MC estimate", linewidth=2)
+            ax.axhline(float(sp.pi), linestyle="--", linewidth=1.5, label="True π")
+            ax.set_xlabel("Samples")
+            ax.set_ylabel("Estimate")
+            ax.set_title("Monte Carlo π Convergence")
+            ax.grid(alpha=0.3)
+            ax.legend()
+            st.pyplot(fig)
+            st.json({
+                "samples": result["samples"],
+                "pi_estimate": result["pi_estimate"],
+                "standard_error": result["standard_error"],
+                "ci95": result["ci95"],
+            })
+
+    elif mc_mode == "Integral Estimation":
+        col1, col2 = st.columns(2)
+        expression = col1.text_input("f(x)", "x**2", key="mc_expr")
+        samples = col2.number_input("Samples", min_value=1000, max_value=2_000_000, value=150000, step=1000, key="mc_int_samples")
+
+        col3, col4, col5, col6 = st.columns(4)
+        a = col3.number_input("Lower bound a", value=0.0, step=0.1)
+        b = col4.number_input("Upper bound b", value=1.0, step=0.1)
+        batch_size = col5.number_input("Convergence checkpoint", min_value=100, max_value=200000, value=5000, step=100, key="mc_int_batch")
+        seed = col6.number_input("Seed", min_value=0, max_value=2_000_000_000, value=123, step=1, key="mc_int_seed")
+
+        if st.button("Run Monte Carlo Integral", key="mc_integral_run"):
+            result = agent.monte_carlo.integrate_convergence(
+                expression=expression,
+                a=float(a),
+                b=float(b),
+                samples=int(samples),
+                batch_size=int(batch_size),
+                seed=int(seed),
+            )
+
+            x = sp.Symbol("x")
+            exact_value: float | None = None
+            exact_error: str | None = None
+            try:
+                exact_value = float(sp.N(sp.integrate(sp.sympify(expression), (x, float(a), float(b)))))
+            except Exception as exc:  # noqa: BLE001
+                exact_error = str(exc)
+
+            st.metric("MC estimate", f"{result['estimate']:.8f}")
+            if exact_value is not None:
+                st.metric("Exact integral", f"{exact_value:.8f}")
+                st.metric("Absolute Error", f"{abs(result['estimate'] - exact_value):.8f}")
+            else:
+                st.info(f"Could not compute symbolic reference integral: {exact_error}")
+
+            st.metric("95% CI", f"[{result['ci95'][0]:.8f}, {result['ci95'][1]:.8f}]")
+
+            fig, ax = plt.subplots(figsize=(9, 4.5))
+            ax.plot(result["checkpoints"], result["estimates"], label="MC estimate", linewidth=2)
+            if exact_value is not None:
+                ax.axhline(exact_value, linestyle="--", linewidth=1.5, label="Reference")
+            ax.set_xlabel("Samples")
+            ax.set_ylabel("Integral estimate")
+            ax.set_title("Monte Carlo Integral Convergence")
+            ax.grid(alpha=0.3)
+            ax.legend()
+            st.pyplot(fig)
+
+            st.json({
+                "expression": expression,
+                "a": float(a),
+                "b": float(b),
+                "estimate": result["estimate"],
+                "standard_error": result["standard_error"],
+                "ci95": result["ci95"],
+            })
+
+    elif mc_mode == "1D Random Walk":
+        col1, col2, col3, col4 = st.columns(4)
+        steps = col1.number_input("Steps per trial", min_value=10, max_value=5000, value=250, step=10)
+        trials = col2.number_input("Trials", min_value=100, max_value=100000, value=10000, step=100)
+        seed = col3.number_input("Seed", min_value=0, max_value=2_000_000_000, value=99, step=1, key="mc_rw_seed")
+        sample_paths = col4.number_input("Sample paths to plot", min_value=1, max_value=200, value=30, step=1)
+
+        if st.button("Run Random Walk", key="mc_walk_run"):
+            result = agent.monte_carlo.random_walk_1d_diagnostics(
+                steps=int(steps),
+                trials=int(trials),
+                seed=int(seed),
+                sample_paths=int(sample_paths),
+            )
+
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Mean terminal position", f"{result['mean_terminal']:.4f}")
+            m2.metric("Terminal variance", f"{result['variance_terminal']:.4f}")
+            m3.metric("RMS terminal", f"{result['rms_terminal']:.4f}")
+
+            fig_paths, ax_paths = plt.subplots(figsize=(9, 4.5))
+            for path in result["sampled_paths"]:
+                ax_paths.plot(path, alpha=0.35, linewidth=1)
+            ax_paths.set_xlabel("Step")
+            ax_paths.set_ylabel("Position")
+            ax_paths.set_title("Sample 1D Random Walk Paths")
+            ax_paths.grid(alpha=0.25)
+            st.pyplot(fig_paths)
+
+            fig_hist, ax_hist = plt.subplots(figsize=(9, 4.5))
+            ax_hist.hist(result["terminals"], bins=40, alpha=0.85)
+            ax_hist.set_xlabel("Terminal position")
+            ax_hist.set_ylabel("Count")
+            ax_hist.set_title("Terminal Position Distribution")
+            ax_hist.grid(alpha=0.2)
+            st.pyplot(fig_hist)
+
+    elif mc_mode == "Integral (Antithetic Variates)":
+        col1, col2, col3 = st.columns(3)
+        expression = col1.text_input("f(x)", "exp(x)", key="mc_av_expr")
+        a = col2.number_input("Lower bound a", value=0.0, step=0.1, key="mc_av_a")
+        b = col3.number_input("Upper bound b", value=1.0, step=0.1, key="mc_av_b")
+
+        col4, col5 = st.columns(2)
+        pairs = col4.number_input("Antithetic pairs", min_value=1000, max_value=1_000_000, value=100000, step=1000)
+        seed = col5.number_input("Seed", min_value=0, max_value=2_000_000_000, value=2024, step=1, key="mc_av_seed")
+
+        if st.button("Run Antithetic Integral", key="mc_antithetic_run"):
+            result = agent.monte_carlo.integrate_antithetic(
+                expression=expression,
+                a=float(a),
+                b=float(b),
+                pairs=int(pairs),
+                seed=int(seed),
+            )
+            st.metric("Estimate", f"{result['estimate']:.8f}")
+            st.metric("Std. Error (antithetic)", f"{result['standard_error']:.8f}")
+            st.metric("Std. Error (baseline)", f"{result['baseline_standard_error']:.8f}")
+            st.metric("Variance reduction", f"{100.0 * result['variance_reduction']:.2f}%")
+            st.metric("95% CI", f"[{result['ci95'][0]:.8f}, {result['ci95'][1]:.8f}]")
+            st.json(result)
+
+    elif mc_mode == "2D Random Walk":
+        col1, col2, col3, col4 = st.columns(4)
+        steps = col1.number_input("Steps per trial", min_value=10, max_value=5000, value=400, step=10, key="mc_rw2d_steps")
+        trials = col2.number_input("Trials", min_value=100, max_value=100000, value=10000, step=100, key="mc_rw2d_trials")
+        seed = col3.number_input("Seed", min_value=0, max_value=2_000_000_000, value=101, step=1, key="mc_rw2d_seed")
+        sample_paths = col4.number_input("Sample paths to plot", min_value=1, max_value=200, value=25, step=1, key="mc_rw2d_paths")
+
+        if st.button("Run 2D Random Walk", key="mc_rw2d_run"):
+            result = agent.monte_carlo.random_walk_2d_diagnostics(
+                steps=int(steps),
+                trials=int(trials),
+                seed=int(seed),
+                sample_paths=int(sample_paths),
+            )
+            st.metric("Mean terminal radius^2", f"{result['mean_terminal_r2']:.4f}")
+            st.metric("Var terminal radius^2", f"{result['variance_terminal_r2']:.4f}")
+
+            fig_paths, ax_paths = plt.subplots(figsize=(8, 6))
+            for path in result["sampled_paths"]:
+                xs = [point[0] for point in path]
+                ys = [point[1] for point in path]
+                ax_paths.plot(xs, ys, alpha=0.4, linewidth=1)
+            ax_paths.set_xlabel("x")
+            ax_paths.set_ylabel("y")
+            ax_paths.set_title("Sample 2D Random Walk Paths")
+            ax_paths.grid(alpha=0.25)
+            ax_paths.set_aspect("equal", adjustable="box")
+            st.pyplot(fig_paths)
+
+    elif mc_mode == "1D Brownian Motion":
+        col1, col2, col3, col4, col5 = st.columns(5)
+        horizon = col1.number_input("Horizon T", min_value=0.01, max_value=10.0, value=1.0, step=0.05)
+        steps = col2.number_input("Time steps", min_value=10, max_value=5000, value=500, step=10)
+        paths = col3.number_input("Paths", min_value=100, max_value=100000, value=10000, step=100)
+        seed = col4.number_input("Seed", min_value=0, max_value=2_000_000_000, value=303, step=1)
+        sample_paths = col5.number_input("Sample paths", min_value=1, max_value=200, value=30, step=1)
+
+        if st.button("Run Brownian Motion", key="mc_bm_run"):
+            result = agent.monte_carlo.brownian_motion_1d(
+                horizon=float(horizon),
+                steps=int(steps),
+                paths=int(paths),
+                seed=int(seed),
+                sample_paths=int(sample_paths),
+            )
+            st.metric("Mean W(T)", f"{result['mean_terminal']:.5f}")
+            st.metric("Var W(T)", f"{result['variance_terminal']:.5f}")
+            st.metric("Theory Var", f"{float(horizon):.5f}")
+
+            fig_paths, ax_paths = plt.subplots(figsize=(9, 4.5))
+            tgrid = [i * result["dt"] for i in range(int(steps) + 1)]
+            for path in result["sampled_paths"]:
+                ax_paths.plot(tgrid, path, alpha=0.35, linewidth=1)
+            ax_paths.set_xlabel("t")
+            ax_paths.set_ylabel("W(t)")
+            ax_paths.set_title("Sample Brownian Paths")
+            ax_paths.grid(alpha=0.25)
+            st.pyplot(fig_paths)
+
+    else:
+        col1, col2, col3, col4 = st.columns(4)
+        s0 = col1.number_input("Spot S0", min_value=0.01, value=100.0, step=1.0)
+        strike = col2.number_input("Strike K", min_value=0.01, value=100.0, step=1.0)
+        maturity = col3.number_input("Maturity T (years)", min_value=0.01, value=1.0, step=0.05)
+        sigma = col4.number_input("Volatility σ", min_value=0.0, value=0.2, step=0.01)
+
+        col5, col6, col7, col8 = st.columns(4)
+        rate = col5.number_input("Rate r", value=0.05, step=0.005)
+        paths = col6.number_input("Paths", min_value=1000, max_value=2_000_000, value=200000, step=1000)
+        option_type = col7.selectbox("Option type", ["call", "put"]) 
+        antithetic = col8.checkbox("Use antithetic variates", value=True)
+
+        seed = st.number_input("Seed", min_value=0, max_value=2_000_000_000, value=77, step=1, key="mc_opt_seed")
+
+        if st.button("Price Option", key="mc_option_run"):
+            result = agent.monte_carlo.black_scholes_option_price_mc(
+                s0=float(s0),
+                strike=float(strike),
+                maturity=float(maturity),
+                rate=float(rate),
+                sigma=float(sigma),
+                paths=int(paths),
+                option_type=option_type,
+                antithetic=antithetic,
+                seed=int(seed),
+            )
+            st.metric("Monte Carlo price", f"{result['price']:.6f}")
+            st.metric("Standard error", f"{result['standard_error']:.6f}")
+            st.metric("95% CI", f"[{result['ci95'][0]:.6f}, {result['ci95'][1]:.6f}]")
+            st.json(result)

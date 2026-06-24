@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from ..applied.nbody import load_preset
+from ..applied.monte_carlo import MonteCarlo
 from ..applied.orbital_mechanics import OrbitalMechanics
 from ..applied.orbit_propagator import OrbitPropagator
 from ..applied.rsa import RSA
@@ -58,6 +59,7 @@ class MathAgent:
         self.statistics = Statistics()
         # Applied
         self.rsa = RSA()
+        self.monte_carlo = MonteCarlo()
         self.orbital = OrbitalMechanics()
         self.propagator = OrbitPropagator()
         self.load_system = load_preset  # build an NBodySimulator from a preset name
@@ -81,6 +83,7 @@ class MathAgent:
             "probability": self.probability,
             "statistics": self.statistics,
             "rsa": self.rsa,
+            "monte_carlo": self.monte_carlo,
             "orbital_mechanics": self.orbital,
         }
 
@@ -126,6 +129,18 @@ class MathAgent:
                 if "integral" in query.lower() or "integrate" in query.lower():
                     return frame(self.mode, f"Integral: {self.calculus.integral(expr)}")
                 return frame(self.mode, f"Derivative: {self.calculus.derivative(expr)}")
+            if module == "monte_carlo":
+                q = query.lower()
+                sample_match = __import__("re").search(r"(\d+)", q)
+                samples = int(sample_match.group(1)) if sample_match else 100_000
+                if "pi" in q:
+                    result = self.monte_carlo.estimate_pi(samples=samples)
+                    return frame(self.mode, f"Monte Carlo pi estimate: {result['pi_estimate']}")
+                return frame(
+                    self.mode,
+                    "Monte Carlo ready. Use agent.monte_carlo.integrate(expression, a, b, samples, seed) "
+                    "or agent.monte_carlo.random_walk_1d(steps, trials, seed).",
+                )
         except Exception as exc:  # noqa: BLE001 - surface a friendly message
             return frame(self.mode, f"Could not auto-solve '{query}': {exc}. "
                                     f"Try agent.{module} directly.")

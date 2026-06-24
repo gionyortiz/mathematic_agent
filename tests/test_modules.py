@@ -77,6 +77,17 @@ def test_rsa_roundtrip():
     assert agent.rsa.decrypt_text(cipher, keys.private) == "Hi"
 
 
+def test_monte_carlo_pi():
+    result = agent.monte_carlo.estimate_pi(samples=20000, seed=7)
+    assert abs(result["pi_estimate"] - math.pi) < 0.08
+
+
+def test_monte_carlo_integral():
+    result = agent.monte_carlo.integrate("x**2", 0.0, 1.0, samples=30000, seed=9)
+    assert abs(result["estimate"] - (1.0 / 3.0)) < 0.04
+
+
 def test_router():
     assert agent.classify("compute the reentry trajectory")["module"] == "orbital_mechanics"
     assert agent.classify("encrypt this with rsa")["module"] == "rsa"
+    assert agent.classify("run monte carlo simulation for pi")["module"] == "monte_carlo"
