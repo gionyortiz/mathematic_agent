@@ -305,6 +305,59 @@ def test_nxq_auto_tuning_recommendation_outputs_required_fields() -> None:
     assert "recommended_overrides" in tuning
 
 
+    def test_nxq_optimization_loop_analysis_returns_ranked_candidates() -> None:
+        module = NXQMagneticWarpDriveExpertModule()
+        result = module.run("nxq optimization loop")
+        analysis = result.context["analysis"]
+
+        assert analysis["type"] == "optimization_loop"
+        assert analysis["threshold_profile"] == "mission"
+        assert isinstance(analysis["candidate_configs"], list)
+        assert len(analysis["candidate_configs"]) >= 3
+        assert "best_candidate" in analysis
+        assert "worst_candidate" in analysis
+        assert isinstance(analysis["why_selected"], str) and len(analysis["why_selected"]) > 0
+
+        best = analysis["best_candidate"]
+        worst = analysis["worst_candidate"]
+        assert best["readiness"] in {"READY", "LIMITED", "BLOCKED"}
+        assert worst["readiness"] in {"READY", "LIMITED", "BLOCKED"}
+
+        required = {
+            "name",
+            "readiness",
+            "readiness_score",
+            "power_margin_w",
+            "thermal_margin_w",
+            "stress_margin",
+            "repeat_rate_margin_hz",
+            "fault_count",
+        }
+        for candidate in analysis["candidate_configs"]:
+            assert required.issubset(candidate.keys())
+
+        scores = [item["readiness_score"] for item in analysis["candidate_configs"]]
+        assert scores == sorted(scores, reverse=True)
+
+
+    def test_nxq_optimization_loop_honors_overrides_and_profiles() -> None:
+        module = NXQMagneticWarpDriveExpertModule()
+        baseline = module.run("nxq optimization loop").context["analysis"]
+        tuned = module.run_with_overrides(
+            "nxq optimization loop",
+            overrides={
+                "coil_current": 1.1e7,
+                "reactor_power": 2.4e10,
+                "cooling_capacity": 3.4e10,
+            },
+            threshold_profile="aggressive",
+        ).context["analysis"]
+
+        assert tuned["threshold_profile"] == "aggressive"
+        assert baseline["candidate_configs"][0]["name"] != ""
+        assert tuned["best_candidate"]["readiness_score"] != baseline["best_candidate"]["readiness_score"]
+
+
 def test_nxq_auto_tuning_projection_has_valid_readiness_states() -> None:
     """Projected readiness transition should stay within defined readiness classes."""
     expert = NXQMagneticWarpDriveExpert()

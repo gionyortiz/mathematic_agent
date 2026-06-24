@@ -256,6 +256,12 @@ class WarpAutoTuneRequest(BaseModel):
     overrides: Optional[NXQParameterOverrides] = None
 
 
+class WarpOptimizationRequest(BaseModel):
+    query: Optional[str] = None
+    profile: str = "mission"
+    overrides: Optional[NXQParameterOverrides] = None
+
+
 def _validate_threshold_profile(profile: str | None) -> str:
     if not profile:
         return "mission"
@@ -425,6 +431,35 @@ def warp_drive_nxq_autotune(req: WarpAutoTuneRequest) -> dict:
             "expected_readiness_improvement": analysis.get("expected_readiness_improvement", {}),
             "remaining_blockers": analysis.get("remaining_blockers", []),
             "threshold_profile": analysis.get("threshold_profile", profile),
+        }
+
+    return payload
+
+
+@app.post("/warp-drive/nxq/optimize")
+def warp_drive_nxq_optimize(req: WarpOptimizationRequest) -> dict:
+    profile = _validate_threshold_profile(req.profile)
+    overrides = _resolve_overrides(req.overrides)
+    query = req.query or "nxq optimization loop"
+    try:
+        result = agent.nxq_magnetic_warp_drive.run_with_overrides(
+            query=query,
+            overrides=overrides,
+            threshold_profile=profile,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    payload = _expert_payload(result)
+    analysis = payload.get("context", {}).get("analysis", {})
+
+    if analysis.get("type") == "optimization_loop":
+        payload["optimization"] = {
+            "threshold_profile": analysis.get("threshold_profile", profile),
+            "candidate_configs": analysis.get("candidate_configs", []),
+            "best_candidate": analysis.get("best_candidate", {}),
+            "worst_candidate": analysis.get("worst_candidate", {}),
+            "why_selected": analysis.get("why_selected", ""),
         }
 
     return payload

@@ -58,6 +58,15 @@ def _extract_auto_tuning(context: dict | None) -> dict | None:
     return None
 
 
+def _extract_optimization(context: dict | None) -> dict | None:
+    if not context:
+        return None
+    analysis = context.get("analysis", {})
+    if analysis.get("type") == "optimization_loop":
+        return analysis
+    return None
+
+
 def _render_readiness_summary_card(readiness: dict) -> None:
     state = str(readiness.get("readiness", "BLOCKED")).upper()
     profile = str(readiness.get("threshold_profile", "mission"))
@@ -146,6 +155,36 @@ def _render_auto_tuning_card(tuning: dict) -> None:
         st.warning(f"Remaining blockers: {', '.join(blockers)}")
     else:
         st.success("Remaining blockers: none")
+
+
+def _render_optimization_card(optimization: dict) -> None:
+    st.markdown("### NXQ Optimization Loop Summary")
+    st.caption(f"Threshold profile: {optimization.get('threshold_profile', 'mission')}")
+
+    best = optimization.get("best_candidate", {})
+    worst = optimization.get("worst_candidate", {})
+    candidates = optimization.get("candidate_configs", [])
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Candidates", len(candidates))
+    c2.metric("Best candidate", best.get("name", "unknown"))
+    c3.metric("Best readiness", best.get("readiness", "unknown"))
+
+    c4, c5 = st.columns(2)
+    c4.metric("Best readiness score", f"{best.get('readiness_score', 0.0):.2f}")
+    c5.metric("Best fault count", f"{best.get('fault_count', 0)}")
+
+    c6, c7 = st.columns(2)
+    c6.metric("Best power margin (W)", f"{best.get('power_margin_w', 0.0):.3e}")
+    c7.metric("Best thermal margin (W)", f"{best.get('thermal_margin_w', 0.0):.3e}")
+
+    c8, c9 = st.columns(2)
+    c8.metric("Best stress margin", f"{best.get('stress_margin', 0.0):.4f}")
+    c9.metric("Best repeat-rate margin (Hz)", f"{best.get('repeat_rate_margin_hz', 0.0):.6f}")
+
+    st.success(f"Best candidate: {best.get('name', 'unknown')} ({best.get('readiness', 'unknown')})")
+    st.warning(f"Worst candidate: {worst.get('name', 'unknown')} ({worst.get('readiness', 'unknown')})")
+    st.info(f"Why selected: {optimization.get('why_selected', '')}")
 
 st.title("🚀 Mathematical Intelligence System")
 st.caption("From arithmetic to orbital mechanics — inspired by Katherine Johnson.")
@@ -566,6 +605,7 @@ with tab_warp:
                 "Mission Readiness Validator",
                 "Scenario Comparison Engine",
                 "Auto-Tuning Recommendation Engine",
+                "Optimization Loop",
                 "Power Budget",
                 "Thermal Load",
                 "Structural Check",
@@ -585,6 +625,7 @@ with tab_warp:
             "Mission Readiness Validator": "nxq mission readiness validator",
             "Scenario Comparison Engine": "nxq scenario comparison engine",
             "Auto-Tuning Recommendation Engine": "nxq auto tuning recommendation engine",
+            "Optimization Loop": "nxq optimization loop",
             "Power Budget": "nxq warp power budget energy charge",
             "Thermal Load": "nxq thermal cooling radiator heat",
             "Structural Check": "nxq structural stress magnetic pressure",
@@ -628,6 +669,10 @@ with tab_warp:
                 st.markdown(str(result.answer))
                 context = getattr(result, "context", None)
                 if context:
+                    optimization = _extract_optimization(context)
+                    if optimization:
+                        st.divider()
+                        _render_optimization_card(optimization)
                     tuning = _extract_auto_tuning(context)
                     if tuning:
                         st.divider()

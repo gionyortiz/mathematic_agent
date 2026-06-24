@@ -140,3 +140,29 @@ def test_warp_drive_nxq_autotune_route_returns_recommendations() -> None:
     assert "recommended_stress_limit_margin_pa" in rec
     assert rec["expected_readiness_improvement"]["from"] in {"READY", "LIMITED", "BLOCKED"}
     assert rec["expected_readiness_improvement"]["to"] in {"READY", "LIMITED", "BLOCKED"}
+
+
+def test_warp_drive_nxq_optimize_route_returns_ranked_candidates() -> None:
+    """Optimization route should return ranked candidate configurations and selection rationale."""
+    response = client.post(
+        "/warp-drive/nxq/optimize",
+        json={
+            "profile": "aggressive",
+            "overrides": {
+                "coil_current": 1.25e7,
+                "reactor_power": 2.2e10,
+            },
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["ok"] is True
+    assert data["context"]["analysis"]["type"] == "optimization_loop"
+    assert "optimization" in data
+    opt = data["optimization"]
+
+    assert len(opt["candidate_configs"]) >= 3
+    assert opt["best_candidate"]["readiness"] in {"READY", "LIMITED", "BLOCKED"}
+    assert opt["worst_candidate"]["readiness"] in {"READY", "LIMITED", "BLOCKED"}
+    assert isinstance(opt["why_selected"], str) and len(opt["why_selected"]) > 0

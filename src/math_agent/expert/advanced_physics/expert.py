@@ -181,6 +181,9 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         elif mode == "mission_readiness":
             context = self.mission_readiness_analysis(cfg, threshold_profile=threshold_profile)
             answer = self._format_mission_readiness(context)
+        elif mode == "optimization_loop":
+            context = self.optimization_loop_analysis(cfg, threshold_profile=threshold_profile)
+            answer = self._format_optimization_loop(context)
         elif mode == "auto_tuning":
             context = self.auto_tuning_recommendation_analysis(cfg, threshold_profile=threshold_profile)
             answer = self._format_auto_tuning(context)
@@ -1045,8 +1048,142 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             },
         }
 
+    def _readiness_numeric_score(self, readiness: dict[str, Any]) -> float:
+        state_weight = {
+            "READY": 200.0,
+            "LIMITED": 120.0,
+            "BLOCKED": 40.0,
+        }.get(str(readiness.get("readiness", "BLOCKED")), 0.0)
+
+        assessments = readiness.get("assessments", {})
+        power_margin = float(assessments.get("power_margin", {}).get("power_margin_w", 0.0))
+        thermal_margin = float(assessments.get("cooldown_capacity", {}).get("cooldown_margin_w", 0.0))
+        stress_margin = float(assessments.get("coil_stress", {}).get("safety_factor", 0.0)) - float(
+            readiness.get("thresholds", {}).get("min_structural_safety_factor", 1.0)
+        )
+        repeat_rate_margin = float(assessments.get("pulse_repeat_rate_limit", {}).get("safe_repeat_rate_limit_hz", 0.0)) - float(
+            assessments.get("pulse_repeat_rate_limit", {}).get("minimum_required_hz", 0.0)
+        )
+        fault_count = sum(1 for active in readiness.get("fault_flags", {}).values() if active is True)
+
+        score = state_weight
+        score += max(min(power_margin / 1e10, 30.0), -30.0)
+        score += max(min(thermal_margin / 1e9, 25.0), -25.0)
+        score += max(min(stress_margin * 20.0, 20.0), -20.0)
+        score += max(min(repeat_rate_margin * 2.0e5, 15.0), -15.0)
+        score -= 12.0 * fault_count
+        return score
+
+    def optimization_loop_analysis(
+        self,
+        cfg: NXQWarpConfiguration,
+        threshold_profile: str = "mission",
+    ) -> dict[str, Any]:
+        profile = self._normalize_threshold_profile(threshold_profile)
+
+        candidates = [
+            {
+                "name": "baseline",
+                "overrides": {},
+                "config": cfg,
+            },
+            {
+                "name": "current_down_15pct",
+                "overrides": {"coil_current": 0.85 * cfg.current_a},
+                "config": replace(cfg, current_a=0.85 * cfg.current_a),
+            },
+            {
+                "name": "cooling_up_30pct",
+                "overrides": {"cooling_capacity": 1.30 * cfg.cooling_capacity_w},
+                "config": replace(cfg, cooling_capacity_w=1.30 * cfg.cooling_capacity_w),
+            },
+            {
+                "name": "power_up_25pct",
+                "overrides": {"reactor_power": 1.25 * cfg.available_power_w},
+                "config": replace(cfg, available_power_w=1.25 * cfg.available_power_w),
+            },
+            {
+                "name": "stress_up_20pct",
+                "overrides": {"stress_limit": 1.20 * cfg.structural_allowable_pa},
+                "config": replace(cfg, structural_allowable_pa=1.20 * cfg.structural_allowable_pa),
+            },
+            {
+                "name": "repeat_target_down_40pct",
+                "overrides": {"repeat_rate_target": 0.60 * cfg.target_repeat_rate_hz},
+                "config": replace(cfg, target_repeat_rate_hz=0.60 * cfg.target_repeat_rate_hz),
+            },
+            {
+                "name": "balanced_tuning",
+                "overrides": {
+                    "coil_current": 0.90 * cfg.current_a,
+                    "cooling_capacity": 1.35 * cfg.cooling_capacity_w,
+                    "reactor_power": 1.25 * cfg.available_power_w,
+                    "stress_limit": 1.15 * cfg.structural_allowable_pa,
+                    "repeat_rate_target": 0.70 * cfg.target_repeat_rate_hz,
+                },
+                "config": replace(
+                    cfg,
+                    current_a=0.90 * cfg.current_a,
+                    cooling_capacity_w=1.35 * cfg.cooling_capacity_w,
+                    available_power_w=1.25 * cfg.available_power_w,
+                    structural_allowable_pa=1.15 * cfg.structural_allowable_pa,
+                    target_repeat_rate_hz=0.70 * cfg.target_repeat_rate_hz,
+                ),
+            },
+        ]
+
+        candidate_results: list[dict[str, Any]] = []
+        for item in candidates:
+            readiness = self.mission_readiness_analysis(item["config"], threshold_profile=profile)
+            assessments = readiness["assessments"]
+            score = self._readiness_numeric_score(readiness)
+            fault_count = sum(1 for active in readiness["fault_flags"].values() if active is True)
+            stress_margin = (
+                assessments["coil_stress"]["safety_factor"]
+                - readiness["thresholds"]["min_structural_safety_factor"]
+            )
+            repeat_margin = (
+                assessments["pulse_repeat_rate_limit"]["safe_repeat_rate_limit_hz"]
+                - assessments["pulse_repeat_rate_limit"]["minimum_required_hz"]
+            )
+            candidate_results.append({
+                "name": item["name"],
+                "overrides": item["overrides"],
+                "readiness": readiness["readiness"],
+                "readiness_score": score,
+                "power_margin_w": assessments["power_margin"]["power_margin_w"],
+                "thermal_margin_w": assessments["cooldown_capacity"]["cooldown_margin_w"],
+                "stress_margin": stress_margin,
+                "repeat_rate_margin_hz": repeat_margin,
+                "fault_count": fault_count,
+                "blockers": readiness["blocking_factors"],
+            })
+
+        ranked = sorted(
+            candidate_results,
+            key=lambda item: (-item["readiness_score"], item["fault_count"], -item["power_margin_w"]),
+        )
+
+        best = ranked[0]
+        worst = ranked[-1]
+        why_selected = (
+            f"{best['name']} selected for highest readiness score ({best['readiness_score']:.2f}), "
+            f"lowest fault count ({best['fault_count']}), and strongest combined margins."
+        )
+
+        return {
+            "type": "optimization_loop",
+            "threshold_profile": profile,
+            "candidate_configs": ranked,
+            "best_candidate": best,
+            "worst_candidate": worst,
+            "why_selected": why_selected,
+        }
+
     def _classify_query(self, query: str) -> str:
         q = query.lower()
+        if any(x in q for x in ("optimization loop", "optimize loop", "optimize candidate", "best candidate", "parameter sweep")):
+            return "optimization_loop"
         if any(x in q for x in ("auto tuning", "auto-tuning", "recommendation engine", "recommend parameter", "tuning recommendation")):
             return "auto_tuning"
         if any(x in q for x in ("scenario comparison", "compare scenario", "compare baseline", "side-by-side", "side by side")):
@@ -1240,6 +1377,24 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             f"- Recommended stress-limit margin: {data['recommended_stress_limit_margin_pa']:.3e} Pa\n"
             f"- Expected readiness improvement: {data['expected_readiness_improvement']['from']} -> {data['expected_readiness_improvement']['to']}\n"
             f"- Remaining blockers: {', '.join(data['remaining_blockers']) if data['remaining_blockers'] else 'none'}"
+        )
+
+    def _format_optimization_loop(self, data: dict[str, Any]) -> str:
+        best = data["best_candidate"]
+        worst = data["worst_candidate"]
+        return (
+            "# NXQ Optimization Loop\n\n"
+            f"- Threshold profile: {data['threshold_profile']}\n"
+            f"- Candidate configs evaluated: {len(data['candidate_configs'])}\n"
+            f"- Best candidate: {best['name']} ({best['readiness']})\n"
+            f"- Worst candidate: {worst['name']} ({worst['readiness']})\n"
+            f"- Best readiness score: {best['readiness_score']:.2f}\n"
+            f"- Best power margin: {best['power_margin_w']:.3e} W\n"
+            f"- Best thermal margin: {best['thermal_margin_w']:.3e} W\n"
+            f"- Best stress margin: {best['stress_margin']:.4f}\n"
+            f"- Best repeat-rate margin: {best['repeat_rate_margin_hz']:.6f} Hz\n"
+            f"- Best fault count: {best['fault_count']}\n"
+            f"- Why selected: {data['why_selected']}"
         )
 
 
