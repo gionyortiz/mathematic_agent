@@ -181,3 +181,15 @@ def test_nxq_mission_readiness_blocked_when_faulted() -> None:
     readiness = expert.run("nxq mission readiness validator").context["analysis"]
     assert readiness["readiness"] == "BLOCKED"
     assert readiness["fault_flags"]["any_fault"] is True
+
+
+def test_nxq_mission_readiness_threshold_profiles_affect_threshold_set() -> None:
+    """Different threshold profiles should produce distinct readiness threshold configurations."""
+    expert = NXQMagneticWarpDriveExpert()
+    conservative = expert.run("nxq mission readiness validator threshold profile conservative").context["analysis"]
+    aggressive = expert.run("nxq mission readiness validator threshold profile aggressive").context["analysis"]
+
+    assert conservative["threshold_profile"] == "conservative"
+    assert aggressive["threshold_profile"] == "aggressive"
+    assert conservative["thresholds"]["min_structural_safety_factor"] > aggressive["thresholds"]["min_structural_safety_factor"]
+    assert conservative["thresholds"]["minimum_mission_repeat_rate_hz"] > aggressive["thresholds"]["minimum_mission_repeat_rate_hz"]

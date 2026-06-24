@@ -82,6 +82,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         "superconducting coil fields, magnetic pressure, plasma/fusion power "
         "delivery, and field-gradient control."
     )
+    READINESS_PROFILES = {"testbed", "conservative", "aggressive", "mission"}
 
     def __init__(self, config: NXQWarpConfiguration | None = None) -> None:
         super().__init__()
@@ -96,11 +97,16 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         return 0.0
 
     def parse(self, query: str) -> dict[str, Any]:
-        return {"query": query, "mode": self._classify_query(query)}
+        return {
+            "query": query,
+            "mode": self._classify_query(query),
+            "threshold_profile": self._extract_threshold_profile(query),
+        }
 
     def solve(self, problem: dict[str, Any]) -> tuple[Any, list[Step]]:
         mode = problem["mode"]
         query = problem["query"]
+        threshold_profile = problem.get("threshold_profile", "mission")
         cfg = self.config
 
         if mode == "geometry":
@@ -134,10 +140,10 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             context = self.power_analysis(cfg)
             answer = self._format_power(context)
         elif mode == "mission_readiness":
-            context = self.mission_readiness_analysis(cfg)
+            context = self.mission_readiness_analysis(cfg, threshold_profile=threshold_profile)
             answer = self._format_mission_readiness(context)
         else:
-            context = self.full_system_analysis(cfg)
+            context = self.full_system_analysis(cfg, threshold_profile=threshold_profile)
             answer = self._format_overview(context)
 
         # Preserve context for API/dashboard compatibility.
@@ -487,7 +493,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "status": "pass_simple_pressure_check" if sf >= 2.0 else "needs_reinforcement_review",
         }
 
-    def full_system_analysis(self, cfg: NXQWarpConfiguration) -> dict[str, Any]:
+    def full_system_analysis(self, cfg: NXQWarpConfiguration, threshold_profile: str = "mission") -> dict[str, Any]:
         return {
             "type": "overview",
             "geometry": self.geometry_analysis(cfg),
@@ -500,8 +506,96 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "power": self.power_analysis(cfg),
             "thermal": self.thermal_analysis(cfg),
             "structural": self.structural_analysis(cfg),
-            "mission_readiness": self.mission_readiness_analysis(cfg),
+            "mission_readiness": self.mission_readiness_analysis(cfg, threshold_profile=threshold_profile),
         }
+
+    def _normalize_threshold_profile(self, profile: str | None) -> str:
+        if not profile:
+            return "mission"
+        value = str(profile).strip().lower()
+        if value in self.READINESS_PROFILES:
+            return value
+        return "mission"
+
+    def _extract_threshold_profile(self, query: str) -> str:
+        q = query.lower()
+        if "profile testbed" in q or "testbed profile" in q or "mode testbed" in q:
+            return "testbed"
+        if "profile conservative" in q or "conservative profile" in q or "mode conservative" in q:
+            return "conservative"
+        if "profile aggressive" in q or "aggressive profile" in q or "mode aggressive" in q:
+            return "aggressive"
+        if "profile mission" in q or "mission profile" in q or "mode mission" in q:
+            return "mission"
+        return "mission"
+
+    def _readiness_thresholds(self, cfg: NXQWarpConfiguration, profile: str) -> dict[str, float]:
+        profile_name = self._normalize_threshold_profile(profile)
+        thresholds = {
+            "power_margin_ready_fraction": 0.10,
+            "power_margin_limited_fraction": 0.00,
+            "min_structural_safety_factor": cfg.min_structural_safety_factor,
+            "limited_structural_safety_factor": 1.2,
+            "accumulated_heat_ready_ratio": 0.70,
+            "accumulated_heat_limited_ratio": 1.0,
+            "cooldown_ready_fraction": 0.15,
+            "max_discharge_time_constant_s": cfg.max_discharge_time_constant_s,
+            "limited_discharge_time_constant_multiplier": 2.0,
+            "max_dump_power_fraction_of_available": cfg.max_dump_power_fraction_of_available,
+            "limited_dump_power_multiplier": 1.2,
+            "max_uniformity_sigma_over_mean": cfg.max_uniformity_sigma_over_mean,
+            "limited_uniformity_sigma_over_mean": cfg.limited_uniformity_sigma_over_mean,
+            "minimum_mission_repeat_rate_hz": cfg.minimum_mission_repeat_rate_hz,
+            "limited_repeat_rate_fraction": 0.25,
+            "min_geometry_compatibility_score_ready": cfg.min_geometry_compatibility_score_ready,
+            "min_geometry_compatibility_score_limited": cfg.min_geometry_compatibility_score_limited,
+        }
+
+        profile_overrides: dict[str, dict[str, float]] = {
+            "testbed": {
+                "power_margin_ready_fraction": 0.03,
+                "min_structural_safety_factor": 1.35,
+                "accumulated_heat_ready_ratio": 0.90,
+                "cooldown_ready_fraction": 0.03,
+                "max_discharge_time_constant_s": 20_000.0,
+                "max_dump_power_fraction_of_available": 0.50,
+                "max_uniformity_sigma_over_mean": 0.20,
+                "limited_uniformity_sigma_over_mean": 0.35,
+                "minimum_mission_repeat_rate_hz": 2.5e-5,
+                "min_geometry_compatibility_score_ready": 0.50,
+                "min_geometry_compatibility_score_limited": 0.30,
+            },
+            "conservative": {
+                "power_margin_ready_fraction": 0.18,
+                "min_structural_safety_factor": 2.6,
+                "accumulated_heat_ready_ratio": 0.55,
+                "cooldown_ready_fraction": 0.22,
+                "max_discharge_time_constant_s": 7_000.0,
+                "max_dump_power_fraction_of_available": 0.30,
+                "max_uniformity_sigma_over_mean": 0.09,
+                "limited_uniformity_sigma_over_mean": 0.18,
+                "minimum_mission_repeat_rate_hz": 1.5e-4,
+                "min_geometry_compatibility_score_ready": 0.78,
+                "min_geometry_compatibility_score_limited": 0.58,
+            },
+            "aggressive": {
+                "power_margin_ready_fraction": 0.06,
+                "min_structural_safety_factor": 1.6,
+                "accumulated_heat_ready_ratio": 0.82,
+                "cooldown_ready_fraction": 0.08,
+                "max_discharge_time_constant_s": 14_000.0,
+                "max_dump_power_fraction_of_available": 0.42,
+                "max_uniformity_sigma_over_mean": 0.16,
+                "limited_uniformity_sigma_over_mean": 0.30,
+                "minimum_mission_repeat_rate_hz": 6.0e-5,
+                "min_geometry_compatibility_score_ready": 0.62,
+                "min_geometry_compatibility_score_limited": 0.40,
+            },
+            "mission": {},
+        }
+
+        thresholds.update(profile_overrides[profile_name])
+        return thresholds
 
     @staticmethod
     def _grade_state_from_thresholds(value: float, ready_min: float, limited_min: float) -> str:
@@ -516,7 +610,10 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         ranks = {"READY": 0, "LIMITED": 1, "BLOCKED": 2}
         return ranks.get(state, 2)
 
-    def mission_readiness_analysis(self, cfg: NXQWarpConfiguration) -> dict[str, Any]:
+    def mission_readiness_analysis(self, cfg: NXQWarpConfiguration, threshold_profile: str = "mission") -> dict[str, Any]:
+        profile = self._normalize_threshold_profile(threshold_profile)
+        thresholds = self._readiness_thresholds(cfg, profile)
+
         power = self.power_analysis(cfg)
         structural = self.structural_analysis(cfg)
         thermal = self.thermal_analysis(cfg)
@@ -526,9 +623,9 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         geometry = self.geometry_analysis(cfg)
 
         power_margin_w = power["power_margin_gw"] * 1e9
-        if power_margin_w > 0.10 * cfg.available_power_w:
+        if power_margin_w > thresholds["power_margin_ready_fraction"] * cfg.available_power_w:
             power_state = "READY"
-        elif power_margin_w > 0.0:
+        elif power_margin_w > thresholds["power_margin_limited_fraction"] * cfg.available_power_w:
             power_state = "LIMITED"
         else:
             power_state = "BLOCKED"
@@ -536,30 +633,30 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         structural_sf = structural["simple_pressure_safety_factor"]
         structural_state = self._grade_state_from_thresholds(
             structural_sf,
-            cfg.min_structural_safety_factor,
-            1.2,
+            thresholds["min_structural_safety_factor"],
+            thresholds["limited_structural_safety_factor"],
         )
 
         heat_ratio = pulse["accumulated_heat_j"] / max(cfg.max_accumulated_heat_j, 1e-9)
-        if heat_ratio <= 0.70:
+        if heat_ratio <= thresholds["accumulated_heat_ready_ratio"]:
             accumulation_state = "READY"
-        elif heat_ratio <= 1.0:
+        elif heat_ratio <= thresholds["accumulated_heat_limited_ratio"]:
             accumulation_state = "LIMITED"
         else:
             accumulation_state = "BLOCKED"
 
         cooldown_margin_w = pulse["cooldown_margin_w"]
-        if cooldown_margin_w > 0.15 * cfg.thermal_peak_limit_w:
+        if cooldown_margin_w > thresholds["cooldown_ready_fraction"] * cfg.thermal_peak_limit_w:
             cooldown_state = "READY"
         elif cooldown_margin_w > 0.0:
             cooldown_state = "LIMITED"
         else:
             cooldown_state = "BLOCKED"
 
-        dump_power_limit = cfg.max_dump_power_fraction_of_available * cfg.available_power_w
-        if discharge["time_constant_s"] <= cfg.max_discharge_time_constant_s and discharge["peak_dump_power_w"] <= dump_power_limit:
+        dump_power_limit = thresholds["max_dump_power_fraction_of_available"] * cfg.available_power_w
+        if discharge["time_constant_s"] <= thresholds["max_discharge_time_constant_s"] and discharge["peak_dump_power_w"] <= dump_power_limit:
             discharge_state = "READY"
-        elif discharge["time_constant_s"] <= (2.0 * cfg.max_discharge_time_constant_s) and discharge["peak_dump_power_w"] <= (1.2 * dump_power_limit):
+        elif discharge["time_constant_s"] <= (thresholds["limited_discharge_time_constant_multiplier"] * thresholds["max_discharge_time_constant_s"]) and discharge["peak_dump_power_w"] <= (thresholds["limited_dump_power_multiplier"] * dump_power_limit):
             discharge_state = "LIMITED"
         else:
             discharge_state = "BLOCKED"
@@ -567,15 +664,15 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         uniformity = coupling["field_uniformity_sigma_over_mean"]
         coupling_state = self._grade_state_from_thresholds(
             -uniformity,
-            -cfg.max_uniformity_sigma_over_mean,
-            -cfg.limited_uniformity_sigma_over_mean,
+            -thresholds["max_uniformity_sigma_over_mean"],
+            -thresholds["limited_uniformity_sigma_over_mean"],
         )
 
         repeat_rate_limit = pulse["safe_repeat_rate_limit_hz"]
         repeat_state = self._grade_state_from_thresholds(
             repeat_rate_limit,
-            cfg.minimum_mission_repeat_rate_hz,
-            0.25 * cfg.minimum_mission_repeat_rate_hz,
+            thresholds["minimum_mission_repeat_rate_hz"],
+            thresholds["limited_repeat_rate_fraction"] * thresholds["minimum_mission_repeat_rate_hz"],
         )
 
         wall_profile = geometry["wall_profile_samples"]
@@ -586,8 +683,8 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         geometry_compatibility_score = 0.4 * clearance_score + 0.4 * multiplier_score + 0.2 * wall_decay_score
         geometry_state = self._grade_state_from_thresholds(
             geometry_compatibility_score,
-            cfg.min_geometry_compatibility_score_ready,
-            cfg.min_geometry_compatibility_score_limited,
+            thresholds["min_geometry_compatibility_score_ready"],
+            thresholds["min_geometry_compatibility_score_limited"],
         )
 
         assessments = {
@@ -621,7 +718,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "pulse_repeat_rate_limit": {
                 "state": repeat_state,
                 "safe_repeat_rate_limit_hz": repeat_rate_limit,
-                "minimum_required_hz": cfg.minimum_mission_repeat_rate_hz,
+                "minimum_required_hz": thresholds["minimum_mission_repeat_rate_hz"],
             },
             "alcubierre_geometry_reference": {
                 "state": geometry_state,
@@ -643,6 +740,8 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
 
         return {
             "type": "mission_readiness",
+            "threshold_profile": profile,
+            "thresholds": thresholds,
             "readiness": readiness,
             "assessments": assessments,
             "blocking_factors": blocking_factors,
@@ -822,6 +921,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
     def _format_mission_readiness(self, data: dict[str, Any]) -> str:
         return (
             "# NXQ Mission Readiness Validator\n\n"
+            f"- Threshold profile: {data.get('threshold_profile', 'mission')}\n"
             f"- Readiness: {data['readiness']}\n"
             f"- Blocking factors: {', '.join(data['blocking_factors']) if data['blocking_factors'] else 'none'}\n"
             f"- Limiting factors: {', '.join(data['limiting_factors']) if data['limiting_factors'] else 'none'}\n"

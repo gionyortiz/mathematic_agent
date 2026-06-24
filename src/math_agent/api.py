@@ -221,6 +221,11 @@ class WarpDriveQuery(BaseModel):
     query: str
 
 
+class WarpReadinessRequest(BaseModel):
+    query: Optional[str] = None
+    profile: str = "mission"
+
+
 def _expert_payload(result: Any) -> dict:
     context = getattr(result, "context", None)
     if context is None and hasattr(result, "as_dict"):
@@ -275,14 +280,20 @@ def warp_drive_overview(req: WarpDriveQuery) -> dict:
 
 
 @app.post("/warp-drive/nxq/readiness")
-def warp_drive_nxq_readiness(req: WarpDriveQuery) -> dict:
-    result = agent.nxq_magnetic_warp_drive.run(req.query or "nxq mission readiness validator")
+def warp_drive_nxq_readiness(req: WarpReadinessRequest) -> dict:
+    profile = (req.profile or "mission").strip().lower()
+    if profile not in {"testbed", "conservative", "aggressive", "mission"}:
+        raise HTTPException(status_code=400, detail="Invalid profile. Use testbed, conservative, aggressive, or mission.")
+
+    base_query = req.query or "nxq mission readiness validator"
+    result = agent.nxq_magnetic_warp_drive.run(f"{base_query} threshold profile {profile}")
     payload = _expert_payload(result)
     analysis = payload.get("context", {}).get("analysis", {})
 
     if analysis.get("type") == "mission_readiness":
         payload["readiness"] = {
             "state": analysis.get("readiness", "BLOCKED"),
+            "threshold_profile": analysis.get("threshold_profile", profile),
             "blocking_factors": analysis.get("blocking_factors", []),
             "limiting_factors": analysis.get("limiting_factors", []),
             "fault_flags": analysis.get("fault_flags", {}),

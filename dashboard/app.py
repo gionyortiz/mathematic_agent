@@ -42,6 +42,7 @@ def _extract_mission_readiness(context: dict | None) -> dict | None:
 
 def _render_readiness_summary_card(readiness: dict) -> None:
     state = str(readiness.get("readiness", "BLOCKED")).upper()
+    profile = str(readiness.get("threshold_profile", "mission"))
     color = {
         "READY": "green",
         "LIMITED": "orange",
@@ -49,6 +50,7 @@ def _render_readiness_summary_card(readiness: dict) -> None:
     }.get(state, "red")
 
     st.markdown("### NXQ Mission Readiness Summary")
+    st.caption(f"Threshold profile: {profile}")
     st.markdown(f"**Status:** :{color}[{state}]")
 
     c1, c2, c3 = st.columns(3)
@@ -401,6 +403,14 @@ with tab_warp:
     )
 
     if model_mode == "NXQ Magnetic Warp":
+        threshold_profile = st.selectbox(
+            "Threshold profile",
+            ["mission", "conservative", "aggressive", "testbed"],
+            index=0,
+            key="nxq_threshold_profile",
+            help="Controls readiness validator thresholds by operating mode.",
+        )
+
         warp_mode = st.radio(
             "Analysis type",
             [
@@ -459,6 +469,8 @@ with tab_warp:
 
     if st.button("🚀 Analyze", key="warp_run"):
         query = query_input or default_query
+        if model_mode == "NXQ Magnetic Warp":
+            query = f"{query} threshold profile {threshold_profile}"
         try:
             result = expert.run(query)
             if result.ok:
