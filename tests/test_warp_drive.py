@@ -72,3 +72,43 @@ def test_module_availability(agent: MathAgent) -> None:
     assert hasattr(agent, "advanced_physics")
     assert agent.advanced_physics is not None
     assert callable(agent.advanced_physics.run)
+
+
+def test_nxq_inductance_energy_analysis(agent: MathAgent) -> None:
+    """NXQ expert should compute inductance and stored energy metrics."""
+    result = agent.nxq_magnetic_warp_drive.run("nxq inductance and stored energy")
+    assert result.ok is True
+    ctx = result.context["analysis"]
+    assert ctx["type"] == "inductance"
+    assert ctx["single_coil_inductance_h"] > 0
+    assert ctx["total_stored_energy_j"] > ctx["single_coil_stored_energy_j"] > 0
+
+
+def test_nxq_discharge_dynamics(agent: MathAgent) -> None:
+    """NXQ expert should produce RL discharge estimates."""
+    result = agent.nxq_magnetic_warp_drive.run("nxq discharge time constant")
+    assert result.ok is True
+    ctx = result.context["analysis"]
+    assert ctx["type"] == "discharge"
+    assert ctx["time_constant_s"] > 0
+    assert ctx["current_at_1tau_a"] < ctx["initial_current_a"]
+
+
+def test_nxq_coupling_uniformity(agent: MathAgent) -> None:
+    """NXQ expert should provide coupling and field uniformity diagnostics."""
+    result = agent.nxq_magnetic_warp_drive.run("nxq multi-coil coupling uniformity")
+    assert result.ok is True
+    ctx = result.context["analysis"]
+    assert ctx["type"] == "coupling"
+    assert 0.0 <= ctx["nominal_coupling_coefficient"] < 1.0
+    assert len(ctx["field_samples_t"]) == 5
+
+
+def test_nxq_power_margin_and_thermal_losses(agent: MathAgent) -> None:
+    """NXQ power and thermal analyses should expose margin/loss metrics."""
+    p = agent.nxq_magnetic_warp_drive.run("nxq power budget").context["analysis"]
+    t = agent.nxq_magnetic_warp_drive.run("nxq thermal cooling").context["analysis"]
+    assert p["type"] == "power"
+    assert "power_margin_gw" in p
+    assert t["type"] == "thermal"
+    assert t["dc_resistive_loss_mw"] >= 0

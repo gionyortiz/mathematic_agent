@@ -21,7 +21,7 @@ NXQ replaces those assumptions with:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import pi, tanh
+from math import log, pi, sqrt, tanh
 from typing import Any
 
 from math_agent.expert.base import ExpertModule, ExpertResult, Step
@@ -45,6 +45,13 @@ class NXQWarpConfiguration:
     thermal_efficiency: float = 0.65
     structural_allowable_pa: float = 1.45e9
     superconductor_label: str = "YBCO HTS + BNNT/graphene reinforcement"
+    conductor_effective_radius_m: float = 0.035
+    support_wall_thickness_m: float = 0.12
+    dump_resistance_ohm: float = 0.015
+    coil_series_resistance_ohm: float = 2.5e-6
+    ac_loss_fraction_of_power: float = 0.012
+    target_recharge_time_s: float = 180.0
+    nominal_coupling_coefficient: float = 0.82
 
     @property
     def bubble_radius_m(self) -> float:
@@ -97,6 +104,15 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         elif mode == "structural":
             context = self.structural_analysis(cfg)
             answer = self._format_structural(context)
+        elif mode == "inductance":
+            context = self.inductance_energy_analysis(cfg)
+            answer = self._format_inductance(context)
+        elif mode == "discharge":
+            context = self.discharge_analysis(cfg)
+            answer = self._format_discharge(context)
+        elif mode == "coupling":
+            context = self.coupling_analysis(cfg)
+            answer = self._format_coupling(context)
         elif mode == "power":
             context = self.power_analysis(cfg)
             answer = self._format_power(context)
@@ -171,6 +187,24 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             raise ValueError("invalid coil parameters")
         return MU_0 * turns * current_a / (2.0 * radius_m)
 
+    @staticmethod
+    def circular_coil_inductance_h(turns: int, radius_m: float, conductor_radius_m: float) -> float:
+        """Approximate inductance for a multi-turn circular coil.
+
+        Uses L ~= mu0 * N^2 * R * (ln(8R/a) - 2), where a is effective conductor radius.
+        """
+        if turns <= 0 or radius_m <= 0 or conductor_radius_m <= 0:
+            raise ValueError("invalid inductance parameters")
+        ratio = max((8.0 * radius_m) / conductor_radius_m, 1.000001)
+        return MU_0 * (turns ** 2) * radius_m * (log(ratio) - 2.0)
+
+    @staticmethod
+    def on_axis_loop_field_t(turns: int, current_a: float, radius_m: float, z_m: float) -> float:
+        if turns <= 0 or radius_m <= 0:
+            raise ValueError("invalid loop field parameters")
+        denom = 2.0 * ((radius_m * radius_m + z_m * z_m) ** 1.5)
+        return MU_0 * turns * current_a * (radius_m * radius_m) / denom
+
     def geometry_analysis(self, cfg: NXQWarpConfiguration) -> dict[str, Any]:
         radius = cfg.bubble_radius_m
         samples = [0.0, radius * 0.25, radius * 0.50, radius * 0.75, radius, radius * 1.25]
@@ -216,11 +250,71 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "total_ampere_turns": cfg.turns_per_coil * cfg.current_a * cfg.coil_count,
         }
 
+    def inductance_energy_analysis(self, cfg: NXQWarpConfiguration) -> dict[str, Any]:
+        l_single = self.circular_coil_inductance_h(
+            turns=cfg.turns_per_coil,
+            radius_m=cfg.coil_radius_m,
+            conductor_radius_m=cfg.conductor_effective_radius_m,
+        )
+        k = max(0.0, min(cfg.nominal_coupling_coefficient, 0.99))
+        l_eq_series = l_single * cfg.coil_count + 2.0 * (cfg.coil_count - 1) * k * l_single
+        e_single = 0.5 * l_single * (cfg.current_a ** 2)
+        e_total = 0.5 * l_eq_series * (cfg.current_a ** 2)
+        return {
+            "type": "inductance",
+            "single_coil_inductance_h": l_single,
+            "series_equivalent_inductance_h": l_eq_series,
+            "single_coil_stored_energy_j": e_single,
+            "total_stored_energy_j": e_total,
+            "nominal_coupling_coefficient": k,
+        }
+
+    def discharge_analysis(self, cfg: NXQWarpConfiguration) -> dict[str, Any]:
+        inductance = self.inductance_energy_analysis(cfg)["series_equivalent_inductance_h"]
+        r_total = max(cfg.dump_resistance_ohm + cfg.coil_series_resistance_ohm, 1e-9)
+        tau = inductance / r_total
+        i0 = cfg.current_a
+        i_1tau = i0 * 0.3678794412
+        i_3tau = i0 * 0.0497870684
+        p_peak = (i0 ** 2) * r_total
+        return {
+            "type": "discharge",
+            "discharge_resistance_ohm": r_total,
+            "time_constant_s": tau,
+            "initial_current_a": i0,
+            "current_at_1tau_a": i_1tau,
+            "current_at_3tau_a": i_3tau,
+            "peak_dump_power_w": p_peak,
+        }
+
+    def coupling_analysis(self, cfg: NXQWarpConfiguration) -> dict[str, Any]:
+        l_single = self.inductance_energy_analysis(cfg)["single_coil_inductance_h"]
+        k = max(0.0, min(cfg.nominal_coupling_coefficient, 0.99))
+        mutual = k * l_single
+        sample_points_m = [-10.0, -5.0, 0.0, 5.0, 10.0]
+        field_samples = [
+            self.on_axis_loop_field_t(cfg.turns_per_coil, cfg.current_a, cfg.coil_radius_m, z)
+            for z in sample_points_m
+        ]
+        mean_b = sum(field_samples) / len(field_samples)
+        spread = sqrt(sum((b - mean_b) ** 2 for b in field_samples) / len(field_samples))
+        return {
+            "type": "coupling",
+            "nominal_coupling_coefficient": k,
+            "single_coil_mutual_inductance_h": mutual,
+            "field_samples_t": [{"z_m": z, "B_t": b} for z, b in zip(sample_points_m, field_samples)],
+            "field_uniformity_sigma_over_mean": spread / max(abs(mean_b), 1e-12),
+        }
+
     def power_analysis(self, cfg: NXQWarpConfiguration) -> dict[str, Any]:
         radius = cfg.bubble_radius_m
         bubble_volume = (4.0 / 3.0) * pi * (radius ** 3)
         energy_density = self.magnetic_pressure_pa(cfg.peak_field_t)
         field_energy = energy_density * bubble_volume
+        l_info = self.inductance_energy_analysis(cfg)
+        engineering_energy = l_info["total_stored_energy_j"]
+        recharge_power = engineering_energy / max(cfg.target_recharge_time_s, 1e-6)
+        margin = cfg.available_power_w - recharge_power
         return {
             "type": "power",
             "available_power_gw": cfg.available_power_w / 1e9,
@@ -228,26 +322,37 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "magnetic_energy_density_j_m3": energy_density,
             "rough_full_bubble_field_energy_j": field_energy,
             "rough_charge_time_s_at_available_power": field_energy / max(cfg.available_power_w, 1.0),
+            "engineering_stored_energy_j": engineering_energy,
+            "required_recharge_power_gw": recharge_power / 1e9,
+            "power_margin_gw": margin / 1e9,
             "note": "This is not a negative-energy or exotic-matter budget.",
         }
 
     def thermal_analysis(self, cfg: NXQWarpConfiguration) -> dict[str, Any]:
+        electrical_loss = (cfg.current_a ** 2) * cfg.coil_series_resistance_ohm * cfg.coil_count
+        ac_loss = cfg.available_power_w * cfg.ac_loss_fraction_of_power
         waste_power = cfg.available_power_w * (1.0 - cfg.thermal_efficiency)
         return {
             "type": "thermal",
             "available_power_gw": cfg.available_power_w / 1e9,
             "thermal_efficiency": cfg.thermal_efficiency,
+            "dc_resistive_loss_mw": electrical_loss / 1e6,
+            "ac_loss_gw": ac_loss / 1e9,
             "waste_heat_gw": waste_power / 1e9,
             "rough_radiator_area_m2": waste_power / 50_000.0,
         }
 
     def structural_analysis(self, cfg: NXQWarpConfiguration) -> dict[str, Any]:
         pressure = self.magnetic_pressure_pa(cfg.peak_field_t)
+        hoop_stress = pressure * cfg.coil_radius_m / max(cfg.support_wall_thickness_m, 1e-9)
+        radial_force_per_meter = pressure * 2.0 * pi * cfg.coil_radius_m
         sf = cfg.structural_allowable_pa / max(pressure, 1.0)
         return {
             "type": "structural",
             "target_peak_field_t": cfg.peak_field_t,
             "magnetic_pressure_mpa": pressure / 1e6,
+            "hoop_stress_mpa": hoop_stress / 1e6,
+            "radial_force_per_meter_mn": radial_force_per_meter / 1e6,
             "structural_allowable_mpa": cfg.structural_allowable_pa / 1e6,
             "simple_pressure_safety_factor": sf,
             "status": "pass_simple_pressure_check" if sf >= 2.0 else "needs_reinforcement_review",
@@ -259,6 +364,9 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "geometry": self.geometry_analysis(cfg),
             "field": self.magnetic_field_analysis(cfg),
             "coil": self.coil_analysis(cfg),
+            "inductance": self.inductance_energy_analysis(cfg),
+            "discharge": self.discharge_analysis(cfg),
+            "coupling": self.coupling_analysis(cfg),
             "power": self.power_analysis(cfg),
             "thermal": self.thermal_analysis(cfg),
             "structural": self.structural_analysis(cfg),
@@ -270,8 +378,14 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             return "geometry"
         if any(x in q for x in ("field", "tesla", "magnetic pressure", "pressure")):
             return "field"
+        if any(x in q for x in ("coupling", "uniformity", "gradient", "multi-coil", "coupled")):
+            return "coupling"
         if any(x in q for x in ("coil", "ybco", "superconduct", "turns", "ampere")):
             return "coil"
+        if any(x in q for x in ("inductance", "stored energy", "lj", "henry", "mutual")):
+            return "inductance"
+        if any(x in q for x in ("discharge", "dump", "quench", "time constant", "tau")):
+            return "discharge"
         if any(x in q for x in ("thermal", "heat", "cool", "radiator")):
             return "thermal"
         if any(x in q for x in ("stress", "structure", "force", "brace", "support")):
@@ -285,6 +399,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         f = data["field"]
         p = data["power"]
         s = data["structural"]
+        l = data["inductance"]
         return (
             "# Giony Ortiz NXQ Magnetic Warp Drive Analysis\n\n"
             "NXQ Warp Drive != Alcubierre negative-energy drive.\n\n"
@@ -295,6 +410,8 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             f"- Peak field: {f['target_peak_field_t']:.2f} T\n"
             f"- Peak magnetic pressure: {f['peak_magnetic_pressure_mpa']:.2f} MPa\n"
             f"- Available power: {p['available_power_gw']:.2f} GW\n"
+            f"- Stored magnetic energy (engineering): {l['total_stored_energy_j']:.3e} J\n"
+            f"- Recharge power demand: {p['required_recharge_power_gw']:.2f} GW\n"
             f"- Structural safety factor: {s['simple_pressure_safety_factor']:.2f}"
         )
 
@@ -330,6 +447,9 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         return (
             "# NXQ Warp Power Analysis\n\n"
             f"- Available power: {data['available_power_gw']:.2f} GW\n"
+            f"- Engineering stored energy: {data['engineering_stored_energy_j']:.3e} J\n"
+            f"- Required recharge power: {data['required_recharge_power_gw']:.2f} GW\n"
+            f"- Power margin: {data['power_margin_gw']:.2f} GW\n"
             f"- Rough magnetic energy scale: {data['rough_full_bubble_field_energy_j']:.3e} J\n"
             f"- Rough charge time: {data['rough_charge_time_s_at_available_power']:.2f} s"
         )
@@ -338,6 +458,8 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         return (
             "# NXQ Warp Thermal Analysis\n\n"
             f"- Thermal efficiency: {data['thermal_efficiency']:.2f}\n"
+            f"- DC resistive loss: {data['dc_resistive_loss_mw']:.2f} MW\n"
+            f"- AC loss estimate: {data['ac_loss_gw']:.3f} GW\n"
             f"- Waste heat: {data['waste_heat_gw']:.2f} GW\n"
             f"- Rough radiator area: {data['rough_radiator_area_m2']:.3e} m^2"
         )
@@ -346,9 +468,38 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         return (
             "# NXQ Warp Structural Check\n\n"
             f"- Magnetic pressure: {data['magnetic_pressure_mpa']:.2f} MPa\n"
+            f"- Hoop stress estimate: {data['hoop_stress_mpa']:.2f} MPa\n"
+            f"- Radial force per meter: {data['radial_force_per_meter_mn']:.2f} MN/m\n"
             f"- Allowable stress: {data['structural_allowable_mpa']:.2f} MPa\n"
             f"- Safety factor: {data['simple_pressure_safety_factor']:.2f}\n"
             f"- Status: {data['status']}"
+        )
+
+    def _format_inductance(self, data: dict[str, Any]) -> str:
+        return (
+            "# NXQ Inductance and Stored Energy\n\n"
+            f"- Single-coil inductance: {data['single_coil_inductance_h']:.3e} H\n"
+            f"- Series equivalent inductance: {data['series_equivalent_inductance_h']:.3e} H\n"
+            f"- Stored energy (single coil): {data['single_coil_stored_energy_j']:.3e} J\n"
+            f"- Stored energy (system): {data['total_stored_energy_j']:.3e} J"
+        )
+
+    def _format_discharge(self, data: dict[str, Any]) -> str:
+        return (
+            "# NXQ Discharge Dynamics\n\n"
+            f"- Total discharge resistance: {data['discharge_resistance_ohm']:.6f} ohm\n"
+            f"- RL time constant: {data['time_constant_s']:.2f} s\n"
+            f"- Current at 1 tau: {data['current_at_1tau_a']:.3e} A\n"
+            f"- Current at 3 tau: {data['current_at_3tau_a']:.3e} A\n"
+            f"- Peak dump power: {data['peak_dump_power_w']:.3e} W"
+        )
+
+    def _format_coupling(self, data: dict[str, Any]) -> str:
+        return (
+            "# NXQ Multi-Coil Coupling and Field Quality\n\n"
+            f"- Coupling coefficient: {data['nominal_coupling_coefficient']:.2f}\n"
+            f"- Mutual inductance (per pair, nominal): {data['single_coil_mutual_inductance_h']:.3e} H\n"
+            f"- Field uniformity sigma/mean: {data['field_uniformity_sigma_over_mean']:.3f}"
         )
 
 
