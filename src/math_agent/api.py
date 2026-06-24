@@ -6,7 +6,7 @@ Run with:
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
@@ -221,31 +221,54 @@ class WarpDriveQuery(BaseModel):
     query: str
 
 
+def _expert_payload(result: Any) -> dict:
+    context = getattr(result, "context", None)
+    if context is None and hasattr(result, "as_dict"):
+        context = result.as_dict()
+    return {
+        "ok": getattr(result, "ok", True),
+        "answer": str(getattr(result, "answer", result)),
+        "context": context or {},
+    }
+
+
+@app.post("/warp-drive/nxq")
+def warp_drive_nxq(req: WarpDriveQuery) -> dict:
+    result = agent.nxq_magnetic_warp_drive.run(req.query or "nxq magnetic warp overview")
+    return _expert_payload(result)
+
+
+@app.post("/warp-drive/academic")
+def warp_drive_academic(req: WarpDriveQuery) -> dict:
+    result = agent.academic_warp_theory.run(req.query or "alcubierre warp theory")
+    return _expert_payload(result)
+
+
 @app.post("/warp-drive/alcubierre")
 def warp_drive_alcubierre(req: WarpDriveQuery) -> dict:
-    result = agent.advanced_physics.run(req.query or "alcubierre metric", mode="alcubierre")
-    return {"ok": result.ok, "answer": result.answer, "context": result.context}
+    result = agent.academic_warp_theory.run(req.query or "alcubierre metric")
+    return _expert_payload(result)
 
 
 @app.post("/warp-drive/energy")
 def warp_drive_energy(req: WarpDriveQuery) -> dict:
-    result = agent.advanced_physics.run(req.query or "negative energy density", mode="energy")
-    return {"ok": result.ok, "answer": result.answer, "context": result.context}
+    result = agent.academic_warp_theory.run(req.query or "negative energy density")
+    return _expert_payload(result)
 
 
 @app.post("/warp-drive/stability")
 def warp_drive_stability(req: WarpDriveQuery) -> dict:
-    result = agent.advanced_physics.run(req.query or "hawking radiation stability", mode="stability")
-    return {"ok": result.ok, "answer": result.answer, "context": result.context}
+    result = agent.academic_warp_theory.run(req.query or "hawking radiation stability")
+    return _expert_payload(result)
 
 
 @app.post("/warp-drive/geometry")
 def warp_drive_geometry(req: WarpDriveQuery) -> dict:
-    result = agent.advanced_physics.run(req.query or "bubble geometry", mode="geometry")
-    return {"ok": result.ok, "answer": result.answer, "context": result.context}
+    result = agent.nxq_magnetic_warp_drive.run(req.query or "nxq warp bubble geometry")
+    return _expert_payload(result)
 
 
 @app.post("/warp-drive/overview")
 def warp_drive_overview(req: WarpDriveQuery) -> dict:
-    result = agent.advanced_physics.run(req.query or "warp drive overview", mode="overview")
-    return {"ok": result.ok, "answer": result.answer, "context": result.context}
+    result = agent.nxq_magnetic_warp_drive.run(req.query or "nxq warp drive overview")
+    return _expert_payload(result)

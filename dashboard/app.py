@@ -6,9 +6,18 @@ Run with:
 
 from __future__ import annotations
 
+import pathlib
+import sys
+
 import matplotlib.pyplot as plt
 import streamlit as st
 import sympy as sp
+
+# Ensure dashboard uses local workspace package code from src/.
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
 from math_agent import MathAgent
 from math_agent.viz import plots
@@ -21,7 +30,7 @@ st.title("🚀 Mathematical Intelligence System")
 st.caption("From arithmetic to orbital mechanics — inspired by Katherine Johnson.")
 
 tab_solve, tab_calc, tab_orbit, tab_rsa, tab_mc, tab_warp = st.tabs(
-    ["🧠 NL Solver", "∫ Calculus", "🛰️ Orbit Lab", "🔐 RSA", "🎲 Monte Carlo Lab", "🌌 Warp Drive Lab"]
+    ["🧠 NL Solver", "∫ Calculus", "🛰️ Orbit Lab", "🔐 RSA", "🎲 Monte Carlo Lab", "🌌 NXQ Magnetic Warp Drive Lab"]
 )
 
 with tab_solve:
@@ -330,57 +339,88 @@ with tab_mc:
 
 
 with tab_warp:
-    st.subheader("🌌 Warp Drive Physics Lab")
-    st.caption("Theoretical spacetime engineering: Alcubierre metric, exotic matter, and stability analysis.")
+    st.subheader("🌌 NXQ Magnetic Warp Drive Lab")
+    st.caption(
+        "NXQ Warp Drive = magnetic-field architecture; Alcubierre equations are used only for geometry modeling."
+    )
 
-    warp_mode = st.radio(
-        "Analysis type",
-        [
-            "Alcubierre Metric",
-            "Negative Energy Density",
-            "Hawking Stability",
-            "Bubble Geometry",
-            "Complete Overview",
-        ],
+    model_mode = st.radio(
+        "Model",
+        ["NXQ Magnetic Warp", "Academic Alcubierre Theory"],
         horizontal=True,
     )
 
+    if model_mode == "NXQ Magnetic Warp":
+        warp_mode = st.radio(
+            "Analysis type",
+            [
+                "System Overview",
+                "Bubble Geometry",
+                "Magnetic Field",
+                "Superconducting Coils",
+                "Power Budget",
+                "Thermal Load",
+                "Structural Check",
+            ],
+            horizontal=True,
+            key="nxq_warp_mode",
+        )
+        default_query = {
+            "System Overview": "nxq warp overview",
+            "Bubble Geometry": "nxq warp bubble geometry contraction expansion",
+            "Magnetic Field": "nxq magnetic field tesla pressure",
+            "Superconducting Coils": "nxq ybco superconducting coil turns",
+            "Power Budget": "nxq warp power budget energy charge",
+            "Thermal Load": "nxq thermal cooling radiator heat",
+            "Structural Check": "nxq structural stress magnetic pressure",
+        }[warp_mode]
+        expert = agent.nxq_magnetic_warp_drive
+    else:
+        warp_mode = st.radio(
+            "Analysis type",
+            ["Alcubierre Metric", "Negative Energy", "Exotic Matter", "Casimir", "Theory Overview"],
+            horizontal=True,
+            key="academic_warp_mode",
+        )
+        default_query = {
+            "Alcubierre Metric": "alcubierre metric",
+            "Negative Energy": "negative energy requirement",
+            "Exotic Matter": "exotic matter requirement",
+            "Casimir": "casimir scaling",
+            "Theory Overview": "academic warp theory overview",
+        }[warp_mode]
+        expert = agent.academic_warp_theory
+
     query_input = st.text_input(
         "Custom query (optional)",
-        placeholder="e.g., 'analyze warp drive contraction profile'",
+        placeholder="e.g., 'nxq warp superconducting coil analysis'",
         key="warp_query",
     )
 
     if st.button("🚀 Analyze", key="warp_run"):
-        query = query_input or warp_mode
+        query = query_input or default_query
         try:
-            result = agent.advanced_physics.run(query)
+            result = expert.run(query)
             if result.ok:
-                st.markdown(result.answer)
-                if result.context:
+                st.markdown(str(result.answer))
+                context = getattr(result, "context", None)
+                if context:
                     st.divider()
-                    with st.expander("📊 Technical Context"):
-                        st.json(result.context)
+                    with st.expander("Technical Context"):
+                        st.json(context)
             else:
-                st.error(f"Analysis failed: {result.answer}")
+                st.error(f"Analysis failed: {result.error or result.answer}")
         except Exception as e:
-            st.error(f"Error during warp drive analysis: {str(e)}")
+            st.error(f"Error during analysis: {e}")
 
     st.divider()
     st.info(
         """
-        **Warp Drive Primer:**
-        
-        The Alcubierre metric enables FTL travel by contracting spacetime ahead of a craft
-        and expanding it behind. No local acceleration exceeds *c*, so causality is preserved
-        in the interior.
-        
-        **Key Challenges:**
-        - **Exotic matter:** Requires negative energy density (unknown source)
-        - **Hawking evaporation:** Quantum instability likely destroys bubble in microseconds
-        - **Thermodynamic paradox:** Energy cost scales poorly (approaches infinity for v → c)
-        - **Causality:** Warp + boost creates closed timelike curves (time travel paradoxes)
-        
-        **Current Status:** Purely theoretical. No experimental pathway.
+        **NXQ Rule Applied**
+
+        - NXQ Warp Drive is treated as magnetic-field architecture.
+        - Alcubierre equations are used only as geometry/metric references.
+        - NXQ mode does not assume negative-energy propulsion, exotic-matter fuel, or Casimir drive power.
+        - Academic mode is separated for Alcubierre literature studies.
         """
     )

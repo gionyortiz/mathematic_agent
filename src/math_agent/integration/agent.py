@@ -18,6 +18,7 @@ from ..applied.monte_carlo import MonteCarlo
 from ..applied.orbital_mechanics import OrbitalMechanics
 from ..applied.orbit_propagator import OrbitPropagator
 from ..applied.rsa import RSA
+from ..expert.academic_warp_theory import AcademicWarpTheoryExpert
 from ..expert.advanced_physics import AdvancedPhysicsExpert
 from ..core.algebra import Algebra
 from ..core.arithmetic import Arithmetic
@@ -64,7 +65,9 @@ class MathAgent:
         self.orbital = OrbitalMechanics()
         self.propagator = OrbitPropagator()
         self.load_system = load_preset  # build an NBodySimulator from a preset name
-        self.advanced_physics = AdvancedPhysicsExpert()  # warp drive & theoretical physics
+        self.advanced_physics = AdvancedPhysicsExpert()  # NXQ magnetic warp drive expert
+        self.nxq_magnetic_warp_drive = self.advanced_physics
+        self.academic_warp_theory = AcademicWarpTheoryExpert()
         # Integration
         self.router = Router()
         self.intent = IntentClassifier()
@@ -88,6 +91,8 @@ class MathAgent:
             "monte_carlo": self.monte_carlo,
             "orbital_mechanics": self.orbital,
             "advanced_physics": self.advanced_physics,
+            "nxq_magnetic_warp_drive": self.nxq_magnetic_warp_drive,
+            "academic_warp_theory": self.academic_warp_theory,
         }
 
     def set_mode(self, mode: str) -> None:
@@ -144,6 +149,12 @@ class MathAgent:
                     "Monte Carlo ready. Use agent.monte_carlo.integrate(expression, a, b, samples, seed) "
                     "or agent.monte_carlo.random_walk_1d(steps, trials, seed).",
                 )
+            if module in {"advanced_physics", "nxq_magnetic_warp_drive"}:
+                result = self.nxq_magnetic_warp_drive.run(query)
+                return frame(self.mode, str(result.answer))
+            if module == "academic_warp_theory":
+                result = self.academic_warp_theory.run(query)
+                return frame(self.mode, str(result.answer))
         except Exception as exc:  # noqa: BLE001 - surface a friendly message
             return frame(self.mode, f"Could not auto-solve '{query}': {exc}. "
                                     f"Try agent.{module} directly.")

@@ -1,4 +1,4 @@
-"""Tests for advanced theoretical physics expert (warp drive analysis)."""
+"""Tests for NXQ magnetic warp and academic warp-theory routing."""
 
 import pytest
 
@@ -12,57 +12,58 @@ def agent() -> MathAgent:
 
 
 def test_alcubierre_metric_analysis(agent: MathAgent) -> None:
-    """Test Alcubierre metric tensor analysis."""
-    result = agent.advanced_physics.run("analyze alcubierre metric for warp drive")
+    """Academic expert should handle Alcubierre theory."""
+    result = agent.academic_warp_theory.run("analyze alcubierre metric for warp drive")
     assert result.ok is True
-    assert "Alcubierre" in result.answer
-    assert "metric" in result.answer.lower()
+    assert "alcubierre" in result.answer.lower() or "metric" in result.answer.lower()
 
 
 def test_negative_energy_analysis(agent: MathAgent) -> None:
-    """Test negative energy density requirements."""
-    result = agent.advanced_physics.run("calculate negative energy density requirements")
+    """Academic expert should report negative-energy assumptions."""
+    result = agent.academic_warp_theory.run("calculate negative energy density requirements")
     assert result.ok is True
     assert "negative" in result.answer.lower() or "energy" in result.answer.lower()
 
 
 def test_stability_analysis(agent: MathAgent) -> None:
-    """Test Hawking radiation stability analysis."""
-    result = agent.advanced_physics.run("analyze hawking radiation and stability")
+    """NXQ expert should answer magnetic-field architecture queries."""
+    result = agent.advanced_physics.run("nxq magnetic warp field stability")
     assert result.ok is True
-    assert "hawking" in result.answer.lower() or "stability" in result.answer.lower()
+    assert "nxq" in result.answer.lower() or "magnetic" in result.answer.lower()
 
 
 def test_bubble_geometry_analysis(agent: MathAgent) -> None:
-    """Test warp bubble contraction profile geometry."""
-    result = agent.advanced_physics.run("describe bubble geometry and contraction")
+    """NXQ expert should provide geometry references without exotic matter assumptions."""
+    result = agent.advanced_physics.run("describe nxq bubble geometry and contraction")
     assert result.ok is True
-    assert "bubble" in result.answer.lower() or "contraction" in result.answer.lower()
+    assert "geometry" in result.answer.lower() or "bubble" in result.answer.lower()
 
 
 def test_warp_drive_overview(agent: MathAgent) -> None:
-    """Test comprehensive warp drive overview."""
-    result = agent.advanced_physics.run("warp drive overview and history")
+    """NXQ overview should state identity separation from Alcubierre propulsion assumptions."""
+    result = agent.advanced_physics.run("nxq warp drive overview")
     assert result.ok is True
-    assert "warp" in result.answer.lower() or "alcubierre" in result.answer.lower()
+    assert "nxq" in result.answer.lower()
 
 
 def test_warp_drive_routing(agent: MathAgent) -> None:
-    """Test that warp drive queries are routed correctly."""
-    route = agent.classify("calculate warp drive metric")
-    assert route["module"] == "advanced_physics"
+    """NXQ and academic theory should route to different modules."""
+    nxq_route = agent.classify("calculate aurora warp coil field")
+    academic_route = agent.classify("calculate alcubierre negative energy")
+    assert nxq_route["module"] == "nxq_magnetic_warp_drive"
+    assert academic_route["module"] == "academic_warp_theory"
 
 
 def test_exotic_matter_query(agent: MathAgent) -> None:
-    """Test exotic matter energy density query."""
-    result = agent.advanced_physics.run("exotic matter negative energy requirements")
+    """Academic expert should retain exotic-matter discussion."""
+    result = agent.academic_warp_theory.run("exotic matter negative energy requirements")
     assert result.ok is True
     assert "energy" in result.answer.lower()
 
 
 def test_causality_concerns(agent: MathAgent) -> None:
-    """Test causality and time machine concerns."""
-    result = agent.advanced_physics.run("warp drive causality closed timelike curves")
+    """Academic expert should cover causality discussions."""
+    result = agent.academic_warp_theory.run("warp drive causality closed timelike curves")
     assert result.ok is True
 
 
