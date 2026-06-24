@@ -26,6 +26,56 @@ st.set_page_config(page_title="Mathematical Intelligence System", page_icon="�
 
 agent = MathAgent()
 
+
+def _extract_mission_readiness(context: dict | None) -> dict | None:
+    if not context:
+        return None
+    analysis = context.get("analysis", {})
+    if analysis.get("type") == "mission_readiness":
+        return analysis
+    if analysis.get("type") == "overview":
+        mission = analysis.get("mission_readiness", {})
+        if isinstance(mission, dict) and mission.get("type") == "mission_readiness":
+            return mission
+    return None
+
+
+def _render_readiness_summary_card(readiness: dict) -> None:
+    state = str(readiness.get("readiness", "BLOCKED")).upper()
+    color = {
+        "READY": "green",
+        "LIMITED": "orange",
+        "BLOCKED": "red",
+    }.get(state, "red")
+
+    st.markdown("### NXQ Mission Readiness Summary")
+    st.markdown(f"**Status:** :{color}[{state}]")
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Blocking factors", len(readiness.get("blocking_factors", [])))
+    c2.metric("Limiting factors", len(readiness.get("limiting_factors", [])))
+    c3.metric("Fault flags active", sum(1 for v in readiness.get("fault_flags", {}).values() if v is True))
+
+    blocking = readiness.get("blocking_factors", [])
+    limiting = readiness.get("limiting_factors", [])
+    fault_flags = readiness.get("fault_flags", {})
+
+    if blocking:
+        st.error(f"Blocking factors: {', '.join(blocking)}")
+    else:
+        st.success("Blocking factors: none")
+
+    if limiting:
+        st.warning(f"Limiting factors: {', '.join(limiting)}")
+    else:
+        st.info("Limiting factors: none")
+
+    active_faults = [name for name, active in fault_flags.items() if active is True]
+    if active_faults:
+        st.error(f"Active fault flags: {', '.join(active_faults)}")
+    else:
+        st.success("Active fault flags: none")
+
 st.title("🚀 Mathematical Intelligence System")
 st.caption("From arithmetic to orbital mechanics — inspired by Katherine Johnson.")
 
@@ -415,6 +465,10 @@ with tab_warp:
                 st.markdown(str(result.answer))
                 context = getattr(result, "context", None)
                 if context:
+                    readiness = _extract_mission_readiness(context)
+                    if readiness:
+                        st.divider()
+                        _render_readiness_summary_card(readiness)
                     st.divider()
                     with st.expander("Technical Context"):
                         st.json(context)

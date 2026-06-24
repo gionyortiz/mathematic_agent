@@ -272,3 +272,20 @@ def warp_drive_geometry(req: WarpDriveQuery) -> dict:
 def warp_drive_overview(req: WarpDriveQuery) -> dict:
     result = agent.nxq_magnetic_warp_drive.run(req.query or "nxq warp drive overview")
     return _expert_payload(result)
+
+
+@app.post("/warp-drive/nxq/readiness")
+def warp_drive_nxq_readiness(req: WarpDriveQuery) -> dict:
+    result = agent.nxq_magnetic_warp_drive.run(req.query or "nxq mission readiness validator")
+    payload = _expert_payload(result)
+    analysis = payload.get("context", {}).get("analysis", {})
+
+    if analysis.get("type") == "mission_readiness":
+        payload["readiness"] = {
+            "state": analysis.get("readiness", "BLOCKED"),
+            "blocking_factors": analysis.get("blocking_factors", []),
+            "limiting_factors": analysis.get("limiting_factors", []),
+            "fault_flags": analysis.get("fault_flags", {}),
+        }
+
+    return payload
