@@ -24,8 +24,10 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 import hashlib
 import json
+import re
 from math import log, pi, sqrt, tanh
 from typing import Any
+import unicodedata
 
 from math_agent.expert.base import ExpertModule, ExpertResult, Step
 
@@ -129,6 +131,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         super().__init__()
         self.config = config or NXQWarpConfiguration()
         self._runtime_baseline_config: NXQWarpConfiguration | None = None
+        self._runtime_mission_label: str | None = None
 
     def can_handle(self, query: str) -> float:
         q = query.lower()
@@ -185,7 +188,12 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             context = self.mission_readiness_analysis(cfg, threshold_profile=threshold_profile)
             answer = self._format_mission_readiness(context)
         elif mode == "export_report":
-            context = self.export_report_analysis(cfg, threshold_profile=threshold_profile, query=query)
+            context = self.export_report_analysis(
+                cfg,
+                threshold_profile=threshold_profile,
+                query=query,
+                mission_label=self._runtime_mission_label,
+            )
             answer = self._format_export_report(context)
         elif mode == "optimization_loop":
             context = self.optimization_loop_analysis(cfg, threshold_profile=threshold_profile)
@@ -265,6 +273,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         query: str,
         overrides: dict[str, Any] | None = None,
         threshold_profile: str | None = None,
+        mission_label: str | None = None,
     ) -> ExpertResult:
         profile = self._normalize_threshold_profile(threshold_profile)
         normalized_overrides = self._normalize_overrides(overrides)
@@ -274,8 +283,10 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
 
         original_config = self.config
         original_baseline = self._runtime_baseline_config
+        original_mission_label = self._runtime_mission_label
         try:
             self._runtime_baseline_config = original_config
+            self._runtime_mission_label = mission_label
             if normalized_overrides:
                 self.config = replace(self.config, **normalized_overrides)
 
@@ -289,6 +300,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             return result
         finally:
             self._runtime_baseline_config = original_baseline
+            self._runtime_mission_label = original_mission_label
             self.config = original_config
 
     def model_identity(self) -> dict[str, Any]:
@@ -1241,6 +1253,22 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         return label or "mission"
 
     @staticmethod
+    def _sanitize_label_for_filename(label: str) -> str:
+        normalized = unicodedata.normalize("NFKD", label)
+        ascii_label = normalized.encode("ascii", "ignore").decode("ascii")
+        lowered = ascii_label.lower()
+        safe = re.sub(r"[^a-z0-9]+", "-", lowered).strip("-")
+        safe = re.sub(r"-+", "-", safe)
+        if not safe:
+            return "mission"
+        return safe[:64]
+
+    def _resolve_mission_label(self, query: str, mission_label: str | None) -> str:
+        if mission_label is not None and mission_label.strip():
+            return mission_label.strip()
+        return self._mission_label_from_query(query)
+
+    @staticmethod
     def _configuration_hash(
         cfg: NXQWarpConfiguration,
         profile: str,
@@ -1259,11 +1287,13 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         cfg: NXQWarpConfiguration,
         threshold_profile: str = "mission",
         query: str = "nxq export report",
+        mission_label: str | None = None,
     ) -> dict[str, Any]:
         profile = self._normalize_threshold_profile(threshold_profile)
         baseline_cfg = self._runtime_baseline_config or cfg
         applied_overrides = self._derive_applied_overrides(cfg, baseline_cfg)
-        mission_label = self._mission_label_from_query(query)
+        display_mission_label = self._resolve_mission_label(query, mission_label)
+        filename_mission_label = self._sanitize_label_for_filename(display_mission_label)
         generated_at = datetime.now(timezone.utc)
         generated_at_utc = generated_at.strftime("%Y-%m-%dT%H:%M:%SZ")
         timestamp_compact = generated_at.strftime("%Y%m%d-%H%M%SZ")
@@ -1289,7 +1319,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "type": "export_report",
             "threshold_profile": profile,
             "active_profile": profile,
-            "mission_label": mission_label,
+            "mission_label": display_mission_label,
             "generated_at_utc": generated_at_utc,
             "report_id": report_id,
             "configuration_hash": configuration_hash,
@@ -1298,8 +1328,8 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "scenario_comparison": scenario_comparison,
             "optimization_top_candidates": top_candidates,
             "auto_tuning": auto_tuning,
-            "json_filename": f"nxq_{mission_label}_{profile}_{timestamp_compact}_{configuration_hash}.json",
-            "markdown_filename": f"nxq_{mission_label}_{profile}_{timestamp_compact}_{configuration_hash}.md",
+            "json_filename": f"nxq_{filename_mission_label}_{profile}_{timestamp_compact}_{configuration_hash}.json",
+            "markdown_filename": f"nxq_{filename_mission_label}_{profile}_{timestamp_compact}_{configuration_hash}.md",
         }
         report["markdown_report"] = self._format_export_report(report)
         return report

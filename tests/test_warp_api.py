@@ -204,3 +204,20 @@ def test_warp_drive_nxq_export_route_returns_report_payload() -> None:
     assert export["markdown_filename"].startswith("nxq_mission_mission_")
     assert export["markdown_filename"].endswith(f"_{export['configuration_hash']}.md")
     assert export["markdown_report"].startswith("# NXQ Export Report")
+
+
+def test_warp_drive_nxq_export_route_allows_custom_mission_label() -> None:
+    response = client.post(
+        "/warp-drive/nxq/export",
+        json={
+            "profile": "mission",
+            "mission_label": "Deep Survey: Europa Δ / #12",
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+
+    export = data["export"]
+    assert export["mission_label"] == "Deep Survey: Europa Δ / #12"
+    assert "deep-survey-europa-12" in export["json_filename"]
+    assert export["json_filename"].endswith(".json")

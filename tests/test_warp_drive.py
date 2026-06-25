@@ -389,6 +389,61 @@ def test_nxq_export_report_analysis_returns_combined_sections() -> None:
     assert report["markdown_report"].startswith("# NXQ Export Report")
 
 
+def test_nxq_export_report_accepts_custom_mission_label_and_sanitizes_only_filenames() -> None:
+    expert = NXQMagneticWarpDriveExpert()
+    label = "L2 Relay: Δ-Phase #7 / Probe?"
+
+    report = expert.run_with_overrides(
+        "nxq export report",
+        mission_label=label,
+    ).context["analysis"]
+
+    assert report["mission_label"] == label
+    assert "l2-relay-phase-7-probe" in report["json_filename"]
+    assert "l2-relay-phase-7-probe" in report["markdown_filename"]
+    assert report["json_filename"].startswith("nxq_")
+    assert report["markdown_filename"].startswith("nxq_")
+
+
+def test_nxq_export_report_blank_mission_label_falls_back_to_derived_label() -> None:
+    expert = NXQMagneticWarpDriveExpert()
+    report = expert.run_with_overrides(
+        "nxq export report mission readiness payload",
+        mission_label="   ",
+    ).context["analysis"]
+
+    assert report["mission_label"] == "mission-readiness-payload"
+    assert report["json_filename"].startswith("nxq_mission-readiness-payload_")
+
+
+def test_nxq_export_report_long_unicode_label_is_preserved_and_filename_safe() -> None:
+    expert = NXQMagneticWarpDriveExpert()
+    long_unicode_label = "🚀" + ("Orbital Résumé Δ " * 20)
+
+    report = expert.run_with_overrides(
+        "nxq export report",
+        mission_label=long_unicode_label,
+    ).context["analysis"]
+
+    assert report["mission_label"] == long_unicode_label.strip()
+    assert len(report["json_filename"]) < 170
+    assert "resume" in report["json_filename"]
+
+
+def test_nxq_export_report_duplicate_exports_stay_valid() -> None:
+    expert = NXQMagneticWarpDriveExpert()
+    label = "Mission Alpha"
+    first = expert.run_with_overrides("nxq export report", mission_label=label).context["analysis"]
+    second = expert.run_with_overrides("nxq export report", mission_label=label).context["analysis"]
+
+    assert first["mission_label"] == label
+    assert second["mission_label"] == label
+    assert first["json_filename"].startswith("nxq_mission-alpha_")
+    assert second["json_filename"].startswith("nxq_mission-alpha_")
+    assert first["report_id"].startswith("nxq-")
+    assert second["report_id"].startswith("nxq-")
+
+
 def test_nxq_auto_tuning_projection_has_valid_readiness_states() -> None:
     """Projected readiness transition should stay within defined readiness classes."""
     expert = NXQMagneticWarpDriveExpert()

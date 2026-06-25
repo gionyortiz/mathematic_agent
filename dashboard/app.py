@@ -797,6 +797,21 @@ with tab_warp:
         key="warp_query",
     )
 
+    mission_label_fallback = "mission"
+    mission_label_input = ""
+    if model_mode == "NXQ Magnetic Warp":
+        mission_label_source_query = query_input or default_query
+        mission_label_fallback = expert._mission_label_from_query(mission_label_source_query)
+        if "nxq_mission_label" not in st.session_state:
+            st.session_state["nxq_mission_label"] = mission_label_fallback
+        mission_label_input = st.text_input(
+            "Mission label",
+            key="nxq_mission_label",
+            help="Used in export metadata and report filenames. Blank values fall back to a query-derived label.",
+        )
+        if not str(mission_label_input).strip():
+            st.caption(f"Fallback mission label: {mission_label_fallback}")
+
     current_export_report: dict | None = None
     export_clicked = False
     if model_mode == "NXQ Magnetic Warp":
@@ -811,10 +826,12 @@ with tab_warp:
             if model_mode == "NXQ Magnetic Warp":
                 applied_overrides = overrides if use_overrides else None
                 run_query = "nxq export report" if export_clicked else (query_input or default_query)
+                effective_mission_label = mission_label_input.strip() or mission_label_fallback
                 result = expert.run_with_overrides(
                     query=run_query,
                     overrides=applied_overrides,
                     threshold_profile=threshold_profile,
+                    mission_label=effective_mission_label,
                 )
             else:
                 result = expert.run(query_input or default_query)

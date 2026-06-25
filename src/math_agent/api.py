@@ -266,6 +266,7 @@ class WarpExportRequest(BaseModel):
     query: Optional[str] = None
     profile: str = "mission"
     overrides: Optional[NXQParameterOverrides] = None
+    mission_label: Optional[str] = None
 
 
 def _validate_threshold_profile(profile: str | None) -> str:
@@ -481,6 +482,7 @@ def warp_drive_nxq_export(req: WarpExportRequest) -> dict:
             query=query,
             overrides=overrides,
             threshold_profile=profile,
+            mission_label=req.mission_label,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
