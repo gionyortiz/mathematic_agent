@@ -224,6 +224,16 @@ def _render_export_report_card(report: dict) -> None:
     st.markdown("### NXQ Export Report")
     st.caption(f"Active profile: {report.get('active_profile', 'mission')}")
 
+    meta1, meta2, meta3 = st.columns(3)
+    meta1.metric("Mission label", report.get("mission_label", "mission"))
+    meta2.metric("Threshold profile", report.get("threshold_profile", "mission"))
+    meta3.metric("Config hash", report.get("configuration_hash", "unknown"))
+
+    st.write(
+        f"Generated at (UTC): {report.get('generated_at_utc', 'unknown')} | "
+        f"Report ID: {report.get('report_id', 'unknown')}"
+    )
+
     applied_overrides = report.get("applied_overrides", {})
     if applied_overrides:
         st.info(f"Applied overrides: {json.dumps(applied_overrides, sort_keys=True)}")
@@ -274,14 +284,14 @@ def _render_export_report_card(report: dict) -> None:
         st.download_button(
             "Download Markdown Report",
             data=markdown_report,
-            file_name="nxq_export_report.md",
+            file_name=report.get("markdown_filename", "nxq_export_report.md"),
             mime="text/markdown",
             key="nxq_export_md",
         )
     st.download_button(
         "Download JSON Report",
         data=json.dumps(report, indent=2, sort_keys=True),
-        file_name="nxq_export_report.json",
+        file_name=report.get("json_filename", "nxq_export_report.json"),
         mime="application/json",
         key="nxq_export_json",
     )

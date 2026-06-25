@@ -20,7 +20,10 @@ NXQ replaces those assumptions with:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timezone
+import hashlib
+import json
 from math import log, pi, sqrt, tanh
 from typing import Any
 
@@ -182,7 +185,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             context = self.mission_readiness_analysis(cfg, threshold_profile=threshold_profile)
             answer = self._format_mission_readiness(context)
         elif mode == "export_report":
-            context = self.export_report_analysis(cfg, threshold_profile=threshold_profile)
+            context = self.export_report_analysis(cfg, threshold_profile=threshold_profile, query=query)
             answer = self._format_export_report(context)
         elif mode == "optimization_loop":
             context = self.optimization_loop_analysis(cfg, threshold_profile=threshold_profile)
@@ -1218,10 +1221,54 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
                 applied[key] = value
         return applied
 
-    def export_report_analysis(self, cfg: NXQWarpConfiguration, threshold_profile: str = "mission") -> dict[str, Any]:
+    @staticmethod
+    def _mission_label_from_query(query: str) -> str:
+        tokens: list[str] = []
+        current: list[str] = []
+        for char in query.lower():
+            if char.isalnum():
+                current.append(char)
+            elif current:
+                tokens.append("".join(current))
+                current = []
+        if current:
+            tokens.append("".join(current))
+
+        filtered = [
+            token for token in tokens if token not in {"nxq", "export", "report", "threshold", "profile"}
+        ]
+        label = "-".join(filtered[:6]).strip("-")
+        return label or "mission"
+
+    @staticmethod
+    def _configuration_hash(
+        cfg: NXQWarpConfiguration,
+        profile: str,
+        applied_overrides: dict[str, Any],
+    ) -> str:
+        canonical = {
+            "config": asdict(cfg),
+            "threshold_profile": profile,
+            "applied_overrides": applied_overrides,
+        }
+        payload = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
+
+    def export_report_analysis(
+        self,
+        cfg: NXQWarpConfiguration,
+        threshold_profile: str = "mission",
+        query: str = "nxq export report",
+    ) -> dict[str, Any]:
         profile = self._normalize_threshold_profile(threshold_profile)
         baseline_cfg = self._runtime_baseline_config or cfg
         applied_overrides = self._derive_applied_overrides(cfg, baseline_cfg)
+        mission_label = self._mission_label_from_query(query)
+        generated_at = datetime.now(timezone.utc)
+        generated_at_utc = generated_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+        timestamp_compact = generated_at.strftime("%Y%m%d-%H%M%SZ")
+        configuration_hash = self._configuration_hash(cfg, profile, applied_overrides)
+        report_id = f"nxq-{timestamp_compact.lower()}-{configuration_hash}"
 
         readiness = self.mission_readiness_analysis(cfg, threshold_profile=profile)
         scenario_comparison = self.scenario_comparison_analysis(baseline_cfg, cfg, threshold_profile=profile)
@@ -1242,11 +1289,17 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "type": "export_report",
             "threshold_profile": profile,
             "active_profile": profile,
+            "mission_label": mission_label,
+            "generated_at_utc": generated_at_utc,
+            "report_id": report_id,
+            "configuration_hash": configuration_hash,
             "applied_overrides": applied_overrides,
             "readiness": readiness,
             "scenario_comparison": scenario_comparison,
             "optimization_top_candidates": top_candidates,
             "auto_tuning": auto_tuning,
+            "json_filename": f"nxq_{mission_label}_{profile}_{timestamp_compact}_{configuration_hash}.json",
+            "markdown_filename": f"nxq_{mission_label}_{profile}_{timestamp_compact}_{configuration_hash}.md",
         }
         report["markdown_report"] = self._format_export_report(report)
         return report
@@ -1470,7 +1523,12 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
 
         return (
             "# NXQ Export Report\n\n"
-            f"- Active profile: {data['active_profile']}\n"
+            "## Traceability Metadata\n"
+            f"- Mission label: {data['mission_label']}\n"
+            f"- Generated at (UTC): {data['generated_at_utc']}\n"
+            f"- Threshold profile: {data['threshold_profile']}\n"
+            f"- Report ID: {data['report_id']}\n"
+            f"- Configuration hash: {data['configuration_hash']}\n"
             f"- Applied overrides: {'; '.join(override_lines)}\n\n"
             "## Readiness\n"
             f"- State: {readiness['readiness']}\n"

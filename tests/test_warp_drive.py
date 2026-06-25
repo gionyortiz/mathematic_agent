@@ -372,11 +372,20 @@ def test_nxq_export_report_analysis_returns_combined_sections() -> None:
 
     assert report["type"] == "export_report"
     assert report["active_profile"] == "mission"
+    assert report["threshold_profile"] == "mission"
+    assert report["mission_label"] == "mission"
+    assert report["generated_at_utc"].endswith("Z")
+    assert report["report_id"].startswith("nxq-")
+    assert len(report["configuration_hash"]) == 12
     assert isinstance(report["applied_overrides"], dict)
     assert "readiness" in report
     assert "scenario_comparison" in report
     assert len(report["optimization_top_candidates"]) == 3
     assert "auto_tuning" in report
+    assert report["json_filename"].startswith("nxq_mission_mission_")
+    assert report["json_filename"].endswith(f"_{report['configuration_hash']}.json")
+    assert report["markdown_filename"].startswith("nxq_mission_mission_")
+    assert report["markdown_filename"].endswith(f"_{report['configuration_hash']}.md")
     assert report["markdown_report"].startswith("# NXQ Export Report")
 
 

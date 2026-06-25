@@ -190,8 +190,17 @@ def test_warp_drive_nxq_export_route_returns_report_payload() -> None:
     export = data["export"]
 
     assert export["active_profile"] == "mission"
+    assert export["threshold_profile"] == "mission"
+    assert export["mission_label"] == "mission"
+    assert export["generated_at_utc"].endswith("Z")
+    assert export["report_id"].startswith("nxq-")
+    assert len(export["configuration_hash"]) == 12
     assert isinstance(export["applied_overrides"], dict)
     assert "readiness" in export
     assert "scenario_comparison" in export
     assert len(export["optimization_top_candidates"]) == 3
+    assert export["json_filename"].startswith("nxq_mission_mission_")
+    assert export["json_filename"].endswith(f"_{export['configuration_hash']}.json")
+    assert export["markdown_filename"].startswith("nxq_mission_mission_")
+    assert export["markdown_filename"].endswith(f"_{export['configuration_hash']}.md")
     assert export["markdown_report"].startswith("# NXQ Export Report")

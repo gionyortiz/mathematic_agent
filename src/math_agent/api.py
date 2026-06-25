@@ -492,11 +492,17 @@ def warp_drive_nxq_export(req: WarpExportRequest) -> dict:
         payload["export"] = {
             "threshold_profile": analysis.get("threshold_profile", profile),
             "active_profile": analysis.get("active_profile", profile),
+            "mission_label": analysis.get("mission_label", "mission"),
+            "generated_at_utc": analysis.get("generated_at_utc", ""),
+            "report_id": analysis.get("report_id", ""),
+            "configuration_hash": analysis.get("configuration_hash", ""),
             "applied_overrides": analysis.get("applied_overrides", {}),
             "readiness": analysis.get("readiness", {}),
             "scenario_comparison": analysis.get("scenario_comparison", {}),
             "optimization_top_candidates": analysis.get("optimization_top_candidates", []),
             "auto_tuning": analysis.get("auto_tuning", {}),
+            "json_filename": analysis.get("json_filename", "nxq_export_report.json"),
+            "markdown_filename": analysis.get("markdown_filename", "nxq_export_report.md"),
             "markdown_report": analysis.get("markdown_report", ""),
         }
 
