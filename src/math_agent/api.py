@@ -262,6 +262,12 @@ class WarpOptimizationRequest(BaseModel):
     overrides: Optional[NXQParameterOverrides] = None
 
 
+class WarpUncertaintyRequest(BaseModel):
+    query: Optional[str] = None
+    profile: str = "mission"
+    overrides: Optional[NXQParameterOverrides] = None
+
+
 class WarpExportRequest(BaseModel):
     query: Optional[str] = None
     profile: str = "mission"
@@ -467,6 +473,40 @@ def warp_drive_nxq_optimize(req: WarpOptimizationRequest) -> dict:
             "best_candidate": analysis.get("best_candidate", {}),
             "worst_candidate": analysis.get("worst_candidate", {}),
             "why_selected": analysis.get("why_selected", ""),
+        }
+
+    return payload
+
+
+@app.post("/warp-drive/nxq/uncertainty")
+def warp_drive_nxq_uncertainty(req: WarpUncertaintyRequest) -> dict:
+    profile = _validate_threshold_profile(req.profile)
+    overrides = _resolve_overrides(req.overrides)
+    query = req.query or "nxq uncertainty and sensitivity analysis"
+    try:
+        result = agent.nxq_magnetic_warp_drive.run_with_overrides(
+            query=query,
+            overrides=overrides,
+            threshold_profile=profile,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    payload = _expert_payload(result)
+    analysis = payload.get("context", {}).get("analysis", {})
+
+    if analysis.get("type") == "uncertainty_sensitivity":
+        payload["uncertainty"] = {
+            "threshold_profile": analysis.get("threshold_profile", profile),
+            "measurement_uncertainty": analysis.get("measurement_uncertainty", {}),
+            "speculative_model_uncertainty": analysis.get("speculative_model_uncertainty", {}),
+            "readiness_stability": analysis.get("readiness_stability", {}),
+            "sensitivity_rankings": analysis.get("sensitivity_rankings", []),
+            "nominal_outcome": analysis.get("nominal_outcome", {}),
+            "best_case_outcome": analysis.get("best_case_outcome", {}),
+            "worst_case_outcome": analysis.get("worst_case_outcome", {}),
+            "precision_sensitive_ready": analysis.get("precision_sensitive_ready", False),
+            "precision_warning": analysis.get("precision_warning", ""),
         }
 
     return payload

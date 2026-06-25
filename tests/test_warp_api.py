@@ -237,6 +237,35 @@ def test_warp_drive_nxq_route_supports_equation_audit_query() -> None:
     assert data["context"]["analysis"]["summary"]["si_units_valid"] is True
 
 
+def test_warp_drive_nxq_uncertainty_route_returns_required_summary() -> None:
+    response = client.post(
+        "/warp-drive/nxq/uncertainty",
+        json={
+            "profile": "mission",
+            "overrides": {
+                "coil_current": 1.2e7,
+                "reactor_power": 2.2e10,
+            },
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["context"]["analysis"]["type"] == "uncertainty_sensitivity"
+    assert "uncertainty" in data
+    summary = data["uncertainty"]
+
+    assert "measurement_uncertainty" in summary
+    assert "speculative_model_uncertainty" in summary
+    assert "readiness_stability" in summary
+    assert "sensitivity_rankings" in summary
+    assert "nominal_outcome" in summary
+    assert "best_case_outcome" in summary
+    assert "worst_case_outcome" in summary
+    assert "precision_sensitive_ready" in summary
+    assert "precision_warning" in summary
+
+
 def test_warp_drive_nxq_export_route_includes_equation_audit_section() -> None:
     response = client.post("/warp-drive/nxq/export", json={"profile": "mission"})
     assert response.status_code == 200

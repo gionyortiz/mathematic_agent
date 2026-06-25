@@ -23,6 +23,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 import hashlib
+from itertools import product
 import json
 import re
 from math import log, pi, sqrt, tanh
@@ -190,6 +191,9 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         elif mode == "equation_audit":
             context = self.equation_provenance_and_dimensional_validation(cfg)
             answer = self._format_equation_audit(context)
+        elif mode == "uncertainty_sensitivity":
+            context = self.uncertainty_and_sensitivity_analysis(cfg, threshold_profile=threshold_profile)
+            answer = self._format_uncertainty_sensitivity(context)
         elif mode == "export_report":
             context = self.export_report_analysis(
                 cfg,
@@ -1455,6 +1459,169 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         }
 
     @staticmethod
+    def _measurement_tolerance_spec() -> dict[str, float]:
+        return {
+            "current_a": 0.02,
+            "available_power_w": 0.015,
+            "cooling_capacity_w": 0.03,
+            "structural_allowable_pa": 0.02,
+            "target_repeat_rate_hz": 0.02,
+        }
+
+    def _readiness_margin_snapshot(self, cfg: NXQWarpConfiguration, threshold_profile: str) -> dict[str, Any]:
+        readiness = self.mission_readiness_analysis(cfg, threshold_profile=threshold_profile)
+        assessments = readiness["assessments"]
+        stress_margin = (
+            assessments["coil_stress"]["safety_factor"]
+            - readiness["thresholds"]["min_structural_safety_factor"]
+        )
+        repeat_margin = (
+            assessments["pulse_repeat_rate_limit"]["safe_repeat_rate_limit_hz"]
+            - assessments["pulse_repeat_rate_limit"]["minimum_required_hz"]
+        )
+        return {
+            "readiness": readiness,
+            "readiness_state": readiness["readiness"],
+            "readiness_score": self._readiness_numeric_score(readiness),
+            "power_margin_w": assessments["power_margin"]["power_margin_w"],
+            "thermal_margin_w": assessments["cooldown_capacity"]["cooldown_margin_w"],
+            "stress_margin": stress_margin,
+            "repeat_rate_margin_hz": repeat_margin,
+        }
+
+    def uncertainty_and_sensitivity_analysis(
+        self,
+        cfg: NXQWarpConfiguration,
+        threshold_profile: str = "mission",
+    ) -> dict[str, Any]:
+        profile = self._normalize_threshold_profile(threshold_profile)
+        tolerance = self._measurement_tolerance_spec()
+        params = list(tolerance.keys())
+
+        nominal = self._readiness_margin_snapshot(cfg, profile)
+
+        scenarios: list[dict[str, Any]] = []
+        for signs in product((-1, 1), repeat=len(params)):
+            updates: dict[str, Any] = {}
+            for key, sign in zip(params, signs):
+                base = float(getattr(cfg, key))
+                updates[key] = base * (1.0 + sign * tolerance[key])
+            sampled_cfg = replace(cfg, **updates)
+            sampled = self._readiness_margin_snapshot(sampled_cfg, profile)
+            scenarios.append({
+                "name": "corner_" + "_".join(f"{k}:{'hi' if s > 0 else 'lo'}" for k, s in zip(params, signs)),
+                "updates": updates,
+                **sampled,
+            })
+
+        all_points = [nominal] + scenarios
+        confidence_ranges = {
+            "power_margin_w": {
+                "min": min(p["power_margin_w"] for p in all_points),
+                "max": max(p["power_margin_w"] for p in all_points),
+            },
+            "thermal_margin_w": {
+                "min": min(p["thermal_margin_w"] for p in all_points),
+                "max": max(p["thermal_margin_w"] for p in all_points),
+            },
+            "stress_margin": {
+                "min": min(p["stress_margin"] for p in all_points),
+                "max": max(p["stress_margin"] for p in all_points),
+            },
+            "repeat_rate_margin_hz": {
+                "min": min(p["repeat_rate_margin_hz"] for p in all_points),
+                "max": max(p["repeat_rate_margin_hz"] for p in all_points),
+            },
+        }
+
+        state_counts = {"READY": 0, "LIMITED": 0, "BLOCKED": 0}
+        for item in all_points:
+            state_counts[item["readiness_state"]] = state_counts.get(item["readiness_state"], 0) + 1
+        total = len(all_points)
+        readiness_stability = {
+            "state_counts": state_counts,
+            "state_fractions": {k: v / max(total, 1) for k, v in state_counts.items()},
+            "nominal_state": nominal["readiness_state"],
+            "is_stable": state_counts.get(nominal["readiness_state"], 0) == total,
+        }
+
+        sensitivities: list[dict[str, Any]] = []
+        for key in params:
+            base = float(getattr(cfg, key))
+            plus_cfg = replace(cfg, **{key: base * (1.0 + tolerance[key])})
+            minus_cfg = replace(cfg, **{key: base * (1.0 - tolerance[key])})
+            plus = self._readiness_margin_snapshot(plus_cfg, profile)
+            minus = self._readiness_margin_snapshot(minus_cfg, profile)
+            influence = max(
+                abs(plus["readiness_score"] - nominal["readiness_score"]),
+                abs(minus["readiness_score"] - nominal["readiness_score"]),
+            )
+            sensitivities.append({
+                "parameter": key,
+                "tolerance_fraction": tolerance[key],
+                "score_plus": plus["readiness_score"],
+                "score_minus": minus["readiness_score"],
+                "influence_score": influence,
+            })
+        sensitivities.sort(key=lambda item: item["influence_score"], reverse=True)
+
+        ranked = sorted(all_points, key=lambda item: item["readiness_score"], reverse=True)
+        best_case = ranked[0]
+        worst_case = ranked[-1]
+
+        speculative_uncertainty = {
+            "coupling_model_fraction": 0.10,
+            "geometry_model_fraction": 0.15,
+            "summary": "Speculative uncertainty is reported separately and does not modify SI-validated electromagnetic equations.",
+            "score_band_from_speculation": {
+                "min": min(
+                    nominal["readiness_score"] * (1.0 - 0.15),
+                    nominal["readiness_score"] * (1.0 + 0.15),
+                ),
+                "max": max(
+                    nominal["readiness_score"] * (1.0 - 0.15),
+                    nominal["readiness_score"] * (1.0 + 0.15),
+                ),
+            },
+        }
+
+        precision_sensitive_ready = False
+        precision_warning = ""
+        if nominal["readiness_state"] == "READY":
+            tiny = 0.001
+            for key in params:
+                base = float(getattr(cfg, key))
+                for sign in (-1.0, 1.0):
+                    test_cfg = replace(cfg, **{key: base * (1.0 + sign * tiny)})
+                    state = self._readiness_margin_snapshot(test_cfg, profile)["readiness_state"]
+                    if state != "READY":
+                        precision_sensitive_ready = True
+                        precision_warning = (
+                            "READY state flips under <=0.1% perturbation; classification may depend on unrealistic numerical precision."
+                        )
+                        break
+                if precision_sensitive_ready:
+                    break
+
+        return {
+            "type": "uncertainty_sensitivity",
+            "threshold_profile": profile,
+            "measurement_uncertainty": {
+                "tolerances": tolerance,
+                "sample_count": total,
+                "confidence_ranges": confidence_ranges,
+            },
+            "speculative_model_uncertainty": speculative_uncertainty,
+            "readiness_stability": readiness_stability,
+            "sensitivity_rankings": sensitivities,
+            "nominal_outcome": nominal,
+            "best_case_outcome": best_case,
+            "worst_case_outcome": worst_case,
+            "precision_sensitive_ready": precision_sensitive_ready,
+            "precision_warning": precision_warning,
+        }
+
+    @staticmethod
     def _configuration_hash(
         cfg: NXQWarpConfiguration,
         profile: str,
@@ -1526,6 +1693,8 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         q = query.lower()
         if any(x in q for x in ("export report", "readiness export", "nxq export", "download report")):
             return "export_report"
+        if any(x in q for x in ("uncertainty", "sensitivity", "tolerance", "confidence range", "robustness")):
+            return "uncertainty_sensitivity"
         if any(x in q for x in ("equation provenance", "dimensional validation", "unit audit", "si audit", "equation audit")):
             return "equation_audit"
         if any(x in q for x in ("optimization loop", "optimize loop", "optimize candidate", "best candidate", "parameter sweep")):
@@ -1793,6 +1962,27 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             f"- Established EM equations audited: {summary['established_equation_count']}\n"
             f"- Speculative NXQ terms audited: {summary['speculative_equation_count']}\n"
             f"- Separation note: {data['assumption_separation_note']}"
+        )
+
+    def _format_uncertainty_sensitivity(self, data: dict[str, Any]) -> str:
+        c = data["measurement_uncertainty"]["confidence_ranges"]
+        s = data["readiness_stability"]
+        top = data["sensitivity_rankings"][:3]
+        top_line = ", ".join(f"{item['parameter']} ({item['influence_score']:.2f})" for item in top) or "none"
+        warning = data["precision_warning"] or "none"
+        return (
+            "# NXQ Uncertainty and Sensitivity Analysis\n\n"
+            f"- Threshold profile: {data['threshold_profile']}\n"
+            f"- Readiness stability: nominal={s['nominal_state']}, stable={s['is_stable']}\n"
+            f"- Power margin range (W): [{c['power_margin_w']['min']:.3e}, {c['power_margin_w']['max']:.3e}]\n"
+            f"- Thermal margin range (W): [{c['thermal_margin_w']['min']:.3e}, {c['thermal_margin_w']['max']:.3e}]\n"
+            f"- Stress margin range: [{c['stress_margin']['min']:.4f}, {c['stress_margin']['max']:.4f}]\n"
+            f"- Repeat-rate margin range (Hz): [{c['repeat_rate_margin_hz']['min']:.6f}, {c['repeat_rate_margin_hz']['max']:.6f}]\n"
+            f"- Highest-influence parameters: {top_line}\n"
+            f"- Nominal score: {data['nominal_outcome']['readiness_score']:.2f}\n"
+            f"- Best-case score: {data['best_case_outcome']['readiness_score']:.2f}\n"
+            f"- Worst-case score: {data['worst_case_outcome']['readiness_score']:.2f}\n"
+            f"- Precision warning: {warning}"
         )
 
     def _format_optimization_loop(self, data: dict[str, Any]) -> str:

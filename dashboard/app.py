@@ -77,6 +77,15 @@ def _extract_export_report(context: dict | None) -> dict | None:
     return None
 
 
+def _extract_uncertainty(context: dict | None) -> dict | None:
+    if not context:
+        return None
+    analysis = context.get("analysis", {})
+    if analysis.get("type") == "uncertainty_sensitivity":
+        return analysis
+    return None
+
+
 def _render_readiness_summary_card(readiness: dict) -> None:
     state = str(readiness.get("readiness", "BLOCKED")).upper()
     profile = str(readiness.get("threshold_profile", "mission"))
@@ -297,12 +306,73 @@ def _render_export_report_card(report: dict) -> None:
     )
 
 
+def _render_uncertainty_card(uncertainty: dict) -> None:
+    st.markdown("### NXQ Uncertainty and Sensitivity Summary")
+    st.caption(f"Threshold profile: {uncertainty.get('threshold_profile', 'mission')}")
+
+    m = uncertainty.get("measurement_uncertainty", {})
+    c = m.get("confidence_ranges", {})
+    stability = uncertainty.get("readiness_stability", {})
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Nominal readiness", stability.get("nominal_state", "unknown"))
+    c2.metric("Stable under uncertainty", str(stability.get("is_stable", False)))
+    c3.metric("Samples", m.get("sample_count", 0))
+
+    row1, row2 = st.columns(2)
+    row1.metric(
+        "Power margin range (W)",
+        f"[{c.get('power_margin_w', {}).get('min', 0.0):.3e}, {c.get('power_margin_w', {}).get('max', 0.0):.3e}]",
+    )
+    row2.metric(
+        "Thermal margin range (W)",
+        f"[{c.get('thermal_margin_w', {}).get('min', 0.0):.3e}, {c.get('thermal_margin_w', {}).get('max', 0.0):.3e}]",
+    )
+
+    row3, row4 = st.columns(2)
+    row3.metric(
+        "Stress margin range",
+        f"[{c.get('stress_margin', {}).get('min', 0.0):.4f}, {c.get('stress_margin', {}).get('max', 0.0):.4f}]",
+    )
+    row4.metric(
+        "Repeat-rate margin range (Hz)",
+        f"[{c.get('repeat_rate_margin_hz', {}).get('min', 0.0):.6f}, {c.get('repeat_rate_margin_hz', {}).get('max', 0.0):.6f}]",
+    )
+
+    sensitivity = uncertainty.get("sensitivity_rankings", [])
+    if sensitivity:
+        st.write("**Top sensitivity drivers**")
+        st.dataframe(
+            [
+                {
+                    "parameter": item.get("parameter", ""),
+                    "tolerance": f"{100.0 * item.get('tolerance_fraction', 0.0):.2f}%",
+                    "influence score": f"{item.get('influence_score', 0.0):.3f}",
+                }
+                for item in sensitivity[:5]
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+
+    warning = uncertainty.get("precision_warning", "")
+    if warning:
+        st.warning(warning)
+    else:
+        st.success("No precision-sensitivity warning detected.")
+
+
 def _render_warp_context(context: dict) -> None:
     export_report = _extract_export_report(context)
     if export_report:
         st.session_state["nxq_last_export_report"] = export_report
         st.divider()
         _render_export_report_card(export_report)
+
+    uncertainty = _extract_uncertainty(context)
+    if uncertainty:
+        st.divider()
+        _render_uncertainty_card(uncertainty)
 
     optimization = _extract_optimization(context)
     if optimization:
@@ -746,6 +816,7 @@ with tab_warp:
                 "Transient Pulse-Cycle Simulator",
                 "Mission Readiness Validator",
                 "Equation Provenance & Dimensional Validation",
+                "Uncertainty & Sensitivity Analysis",
                 "Scenario Comparison Engine",
                 "Auto-Tuning Recommendation Engine",
                 "Optimization Loop",
@@ -768,6 +839,7 @@ with tab_warp:
             "Transient Pulse-Cycle Simulator": "nxq transient pulse cycle charge hold field shaping discharge cooldown repeat",
             "Mission Readiness Validator": "nxq mission readiness validator",
             "Equation Provenance & Dimensional Validation": "nxq equation provenance and dimensional validation",
+            "Uncertainty & Sensitivity Analysis": "nxq uncertainty and sensitivity analysis",
             "Scenario Comparison Engine": "nxq scenario comparison engine",
             "Auto-Tuning Recommendation Engine": "nxq auto tuning recommendation engine",
             "Optimization Loop": "nxq optimization loop",

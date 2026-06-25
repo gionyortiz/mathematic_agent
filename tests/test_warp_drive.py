@@ -461,6 +461,34 @@ def test_nxq_equation_provenance_and_dimensional_validation_audit() -> None:
     assert all(item["numerical_bounds"]["in_range"] is True for item in established + speculative)
 
 
+def test_nxq_uncertainty_and_sensitivity_analysis_outputs_required_sections() -> None:
+    expert = NXQMagneticWarpDriveExpert()
+    analysis = expert.run("nxq uncertainty and sensitivity analysis").context["analysis"]
+
+    assert analysis["type"] == "uncertainty_sensitivity"
+    assert "measurement_uncertainty" in analysis
+    assert "speculative_model_uncertainty" in analysis
+    assert "readiness_stability" in analysis
+    assert "sensitivity_rankings" in analysis
+    assert "nominal_outcome" in analysis
+    assert "best_case_outcome" in analysis
+    assert "worst_case_outcome" in analysis
+    assert "precision_sensitive_ready" in analysis
+    assert "precision_warning" in analysis
+
+    confidence = analysis["measurement_uncertainty"]["confidence_ranges"]
+    for key in ("power_margin_w", "thermal_margin_w", "stress_margin", "repeat_rate_margin_hz"):
+        assert key in confidence
+        assert confidence[key]["min"] <= confidence[key]["max"]
+
+    assert isinstance(analysis["sensitivity_rankings"], list)
+    assert len(analysis["sensitivity_rankings"]) >= 3
+
+    speculative = analysis["speculative_model_uncertainty"]
+    assert "score_band_from_speculation" in speculative
+    assert speculative["score_band_from_speculation"]["min"] <= speculative["score_band_from_speculation"]["max"]
+
+
 def test_nxq_auto_tuning_projection_has_valid_readiness_states() -> None:
     """Projected readiness transition should stay within defined readiness classes."""
     expert = NXQMagneticWarpDriveExpert()
