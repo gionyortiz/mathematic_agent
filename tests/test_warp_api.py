@@ -71,6 +71,7 @@ def test_warp_drive_nxq_route_accepts_parameter_overrides() -> None:
     assert response.status_code == 200
     data = response.json()
     assert data["ok"] is True
+    assert data["context"]["analysis_contract_path"] == "docs/NXQ_ANALYSIS_CONTRACT.md"
     assert data["context"]["override_system"]["applied_overrides"]["current_a"] == 1.3e7
     assert data["context"]["override_system"]["applied_overrides"]["turns_per_coil"] == 60000
 

@@ -1,5 +1,7 @@
 """Tests for NXQ magnetic warp and academic warp-theory routing."""
 
+from pathlib import Path
+
 import pytest
 
 from math_agent import MathAgent
@@ -73,6 +75,42 @@ def test_module_availability(agent: MathAgent) -> None:
     assert hasattr(agent, "advanced_physics")
     assert agent.advanced_physics is not None
     assert callable(agent.advanced_physics.run)
+
+
+def test_nxq_analysis_contract_document_exists_with_required_sections() -> None:
+    contract_path = Path(__file__).resolve().parents[1] / "docs" / "NXQ_ANALYSIS_CONTRACT.md"
+    assert contract_path.exists() is True
+
+    text = contract_path.read_text(encoding="utf-8")
+    for required in (
+        "# NXQ-Only Warp Analysis Contract",
+        "## Model Identity Boundaries",
+        "## Evidence Boundary",
+        "## Required Analysis Sections",
+        "NXQ MODEL",
+        "CALCULATIONS",
+        "ENGINEERING DIAGNOSTICS",
+        "READINESS",
+        "UNCERTAINTY",
+        "REAL-WORLD STATUS",
+    ):
+        assert required in text
+
+
+def test_nxq_model_identity_references_repository_contract(agent: MathAgent) -> None:
+    result = agent.nxq_magnetic_warp_drive.run("nxq warp drive overview")
+    identity = result.context
+
+    assert identity["analysis_contract_path"] == "docs/NXQ_ANALYSIS_CONTRACT.md"
+    assert identity["analysis_contract_sections"] == [
+        "NXQ MODEL",
+        "CALCULATIONS",
+        "ENGINEERING DIAGNOSTICS",
+        "READINESS",
+        "UNCERTAINTY",
+        "REAL-WORLD STATUS",
+    ]
+    assert "experimentally verified real-world status" in identity["evidence_boundary"].lower()
 
 
 def test_nxq_inductance_energy_analysis(agent: MathAgent) -> None:

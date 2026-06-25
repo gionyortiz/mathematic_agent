@@ -92,6 +92,15 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         "superconducting coil fields, magnetic pressure, plasma/fusion power "
         "delivery, and field-gradient control."
     )
+    ANALYSIS_CONTRACT_PATH = "docs/NXQ_ANALYSIS_CONTRACT.md"
+    ANALYSIS_CONTRACT_SECTIONS = [
+        "NXQ MODEL",
+        "CALCULATIONS",
+        "ENGINEERING DIAGNOSTICS",
+        "READINESS",
+        "UNCERTAINTY",
+        "REAL-WORLD STATUS",
+    ]
     READINESS_PROFILES = {"testbed", "conservative", "aggressive", "mission"}
     OVERRIDE_KEY_MAP = {
         "coil_current": "current_a",
@@ -315,6 +324,12 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "model_name": "Giony Ortiz NXQ Magnetic Warp Drive Expert",
             "identity": "NXQ Warp Drive = magnetic-field warp architecture",
             "alcubierre_usage": "geometry and metric modeling reference only",
+            "analysis_contract_path": self.ANALYSIS_CONTRACT_PATH,
+            "analysis_contract_sections": self.ANALYSIS_CONTRACT_SECTIONS,
+            "evidence_boundary": (
+                "Separate simulated/theoretical outputs from experimentally verified "
+                "real-world status."
+            ),
             "does_not_assume": [
                 "negative energy propulsion",
                 "exotic matter fuel",
@@ -1739,6 +1754,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "NXQ Warp Drive != Alcubierre negative-energy drive.\n\n"
             "NXQ Warp Drive = magnetic-field warp architecture that borrows selected "
             "Alcubierre geometry equations for bubble shape and contraction/expansion modeling.\n\n"
+            f"- Analysis contract: {self.ANALYSIS_CONTRACT_PATH}\n"
             f"- Bubble diameter: {g['bubble_diameter_m']:.2f} m\n"
             f"- Effective geometry multiplier: {g['effective_geometry_multiplier']:.2f}x\n"
             f"- Peak field: {f['target_peak_field_t']:.2f} T\n"
