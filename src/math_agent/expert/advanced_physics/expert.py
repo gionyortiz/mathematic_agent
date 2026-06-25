@@ -181,6 +181,9 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         elif mode == "mission_readiness":
             context = self.mission_readiness_analysis(cfg, threshold_profile=threshold_profile)
             answer = self._format_mission_readiness(context)
+        elif mode == "export_report":
+            context = self.export_report_analysis(cfg, threshold_profile=threshold_profile)
+            answer = self._format_export_report(context)
         elif mode == "optimization_loop":
             context = self.optimization_loop_analysis(cfg, threshold_profile=threshold_profile)
             answer = self._format_optimization_loop(context)
@@ -1180,8 +1183,78 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "why_selected": why_selected,
         }
 
+    def _derive_applied_overrides(
+        self,
+        cfg: NXQWarpConfiguration,
+        baseline_cfg: NXQWarpConfiguration | None,
+    ) -> dict[str, Any]:
+        if baseline_cfg is None:
+            return {}
+
+        applied: dict[str, Any] = {}
+        field_map = {
+            "current_a": cfg.current_a,
+            "coil_radius_m": cfg.coil_radius_m,
+            "turns_per_coil": cfg.turns_per_coil,
+            "available_power_w": cfg.available_power_w,
+            "cooling_capacity_w": cfg.cooling_capacity_w,
+            "max_coil_temperature_k": cfg.max_coil_temperature_k,
+            "structural_allowable_pa": cfg.structural_allowable_pa,
+            "target_repeat_rate_hz": cfg.target_repeat_rate_hz,
+        }
+        baseline_map = {
+            "current_a": baseline_cfg.current_a,
+            "coil_radius_m": baseline_cfg.coil_radius_m,
+            "turns_per_coil": baseline_cfg.turns_per_coil,
+            "available_power_w": baseline_cfg.available_power_w,
+            "cooling_capacity_w": baseline_cfg.cooling_capacity_w,
+            "max_coil_temperature_k": baseline_cfg.max_coil_temperature_k,
+            "structural_allowable_pa": baseline_cfg.structural_allowable_pa,
+            "target_repeat_rate_hz": baseline_cfg.target_repeat_rate_hz,
+        }
+
+        for key, value in field_map.items():
+            if value != baseline_map[key]:
+                applied[key] = value
+        return applied
+
+    def export_report_analysis(self, cfg: NXQWarpConfiguration, threshold_profile: str = "mission") -> dict[str, Any]:
+        profile = self._normalize_threshold_profile(threshold_profile)
+        baseline_cfg = self._runtime_baseline_config or cfg
+        applied_overrides = self._derive_applied_overrides(cfg, baseline_cfg)
+
+        readiness = self.mission_readiness_analysis(cfg, threshold_profile=profile)
+        scenario_comparison = self.scenario_comparison_analysis(baseline_cfg, cfg, threshold_profile=profile)
+        optimization = self.optimization_loop_analysis(cfg, threshold_profile=profile)
+        auto_tuning = self.auto_tuning_recommendation_analysis(cfg, threshold_profile=profile)
+
+        top_candidates = []
+        for rank, candidate in enumerate(optimization["candidate_configs"][:3], start=1):
+            top_candidates.append({
+                "rank": rank,
+                **candidate,
+                "why_selected": (
+                    optimization["why_selected"] if rank == 1 else "Lower composite score than rank 1"
+                ),
+            })
+
+        report = {
+            "type": "export_report",
+            "threshold_profile": profile,
+            "active_profile": profile,
+            "applied_overrides": applied_overrides,
+            "readiness": readiness,
+            "scenario_comparison": scenario_comparison,
+            "optimization_top_candidates": top_candidates,
+            "auto_tuning": auto_tuning,
+        }
+        report["markdown_report"] = self._format_export_report(report)
+        return report
+
     def _classify_query(self, query: str) -> str:
         q = query.lower()
+        if any(x in q for x in ("export report", "readiness export", "nxq export", "download report")):
+            return "export_report"
         if any(x in q for x in ("optimization loop", "optimize loop", "optimize candidate", "best candidate", "parameter sweep")):
             return "optimization_loop"
         if any(x in q for x in ("auto tuning", "auto-tuning", "recommendation engine", "recommend parameter", "tuning recommendation")):
@@ -1377,6 +1450,53 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             f"- Recommended stress-limit margin: {data['recommended_stress_limit_margin_pa']:.3e} Pa\n"
             f"- Expected readiness improvement: {data['expected_readiness_improvement']['from']} -> {data['expected_readiness_improvement']['to']}\n"
             f"- Remaining blockers: {', '.join(data['remaining_blockers']) if data['remaining_blockers'] else 'none'}"
+        )
+
+    def _format_export_report(self, data: dict[str, Any]) -> str:
+        readiness = data["readiness"]
+        comparison = data["scenario_comparison"]
+        optimization = data["optimization_top_candidates"]
+        tuning = data["auto_tuning"]
+        overrides = data.get("applied_overrides", {})
+
+        override_lines = ["none"] if not overrides else [f"- {key}: {value}" for key, value in overrides.items()]
+        top_candidate_lines = []
+        for candidate in optimization:
+            top_candidate_lines.append(
+                f"| {candidate['rank']} | {candidate['name']} | {candidate['readiness']} | {candidate['readiness_score']:.2f} | "
+                f"{candidate['power_margin_w']:.3e} W | {candidate['thermal_margin_w']:.3e} W | {candidate['stress_margin']:.4f} | "
+                f"{candidate['repeat_rate_margin_hz']:.6f} Hz | {candidate['fault_count']} | {candidate['why_selected']} |"
+            )
+
+        return (
+            "# NXQ Export Report\n\n"
+            f"- Active profile: {data['active_profile']}\n"
+            f"- Applied overrides: {'; '.join(override_lines)}\n\n"
+            "## Readiness\n"
+            f"- State: {readiness['readiness']}\n"
+            f"- Blocking factors: {', '.join(readiness['blocking_factors']) if readiness['blocking_factors'] else 'none'}\n"
+            f"- Limiting factors: {', '.join(readiness['limiting_factors']) if readiness['limiting_factors'] else 'none'}\n\n"
+            "## Scenario Comparison\n"
+            f"- Baseline readiness: {comparison['baseline_readiness']}\n"
+            f"- Override readiness: {comparison['override_readiness']}\n"
+            f"- Delta power margin (W): {comparison['delta_power_margin_w']:.3e}\n"
+            f"- Delta stress margin: {comparison['delta_stress_margin']:.4f}\n"
+            f"- Delta thermal load (W): {comparison['delta_thermal_load_w']:.3e}\n"
+            f"- Delta repeat-rate limit (Hz): {comparison['delta_repeat_rate_limit_hz']:.6f}\n\n"
+            "## Optimization Top Candidates\n"
+            "| rank | scenario name | readiness | readiness score | power margin | thermal margin | stress margin | repeat-rate margin | fault count | why selected |\n"
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
+            + "\n".join(top_candidate_lines)
+            + "\n\n"
+            "## Auto-Tuning Recommendations\n"
+            f"- Current readiness: {tuning['current_readiness']}\n"
+            f"- Projected readiness: {tuning['expected_readiness_improvement']['to']}\n"
+            f"- Coil current adjustment (A): {tuning['recommended_coil_current_adjustment_a']:.3e}\n"
+            f"- Repeat-rate reduction (Hz): {tuning['recommended_repeat_rate_reduction_hz']:.6f}\n"
+            f"- Cooling increase (W): {tuning['recommended_cooling_increase_w']:.3e}\n"
+            f"- Reactor power increase (W): {tuning['recommended_reactor_power_increase_w']:.3e}\n"
+            f"- Stress-limit margin (Pa): {tuning['recommended_stress_limit_margin_pa']:.3e}\n"
+            f"- Remaining blockers: {', '.join(tuning['remaining_blockers']) if tuning['remaining_blockers'] else 'none'}"
         )
 
     def _format_optimization_loop(self, data: dict[str, Any]) -> str:

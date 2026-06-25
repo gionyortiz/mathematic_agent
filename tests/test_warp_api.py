@@ -166,3 +166,32 @@ def test_warp_drive_nxq_optimize_route_returns_ranked_candidates() -> None:
     assert opt["best_candidate"]["readiness"] in {"READY", "LIMITED", "BLOCKED"}
     assert opt["worst_candidate"]["readiness"] in {"READY", "LIMITED", "BLOCKED"}
     assert isinstance(opt["why_selected"], str) and len(opt["why_selected"]) > 0
+
+
+def test_warp_drive_nxq_export_route_returns_report_payload() -> None:
+    """Export route should return combined JSON and markdown report data."""
+    response = client.post(
+        "/warp-drive/nxq/export",
+        json={
+            "profile": "mission",
+            "overrides": {
+                "coil_current": 1.15e7,
+                "reactor_power": 2.35e10,
+                "cooling_capacity": 8.8e9,
+            },
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["ok"] is True
+    assert data["context"]["analysis"]["type"] == "export_report"
+    assert "export" in data
+    export = data["export"]
+
+    assert export["active_profile"] == "mission"
+    assert isinstance(export["applied_overrides"], dict)
+    assert "readiness" in export
+    assert "scenario_comparison" in export
+    assert len(export["optimization_top_candidates"]) == 3
+    assert export["markdown_report"].startswith("# NXQ Export Report")

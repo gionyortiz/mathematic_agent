@@ -358,6 +358,28 @@ def test_nxq_auto_tuning_recommendation_outputs_required_fields() -> None:
         assert tuned["best_candidate"]["readiness_score"] != baseline["best_candidate"]["readiness_score"]
 
 
+def test_nxq_export_report_analysis_returns_combined_sections() -> None:
+    module = NXQMagneticWarpDriveExpert()
+    report = module.run_with_overrides(
+        "nxq export report",
+        overrides={
+            "coil_current": 1.15e7,
+            "reactor_power": 2.35e10,
+            "cooling_capacity": 8.8e9,
+        },
+        threshold_profile="mission",
+    ).context["analysis"]
+
+    assert report["type"] == "export_report"
+    assert report["active_profile"] == "mission"
+    assert isinstance(report["applied_overrides"], dict)
+    assert "readiness" in report
+    assert "scenario_comparison" in report
+    assert len(report["optimization_top_candidates"]) == 3
+    assert "auto_tuning" in report
+    assert report["markdown_report"].startswith("# NXQ Export Report")
+
+
 def test_nxq_auto_tuning_projection_has_valid_readiness_states() -> None:
     """Projected readiness transition should stay within defined readiness classes."""
     expert = NXQMagneticWarpDriveExpert()

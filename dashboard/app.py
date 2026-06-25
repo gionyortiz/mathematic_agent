@@ -6,6 +6,7 @@ Run with:
 
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
 
@@ -63,6 +64,15 @@ def _extract_optimization(context: dict | None) -> dict | None:
         return None
     analysis = context.get("analysis", {})
     if analysis.get("type") == "optimization_loop":
+        return analysis
+    return None
+
+
+def _extract_export_report(context: dict | None) -> dict | None:
+    if not context:
+        return None
+    analysis = context.get("analysis", {})
+    if analysis.get("type") == "export_report":
         return analysis
     return None
 
@@ -208,6 +218,73 @@ def _render_optimization_card(optimization: dict) -> None:
     st.success(f"Best candidate: {best.get('name', 'unknown')} ({best.get('readiness', 'unknown')})")
     st.warning(f"Worst candidate: {worst.get('name', 'unknown')} ({worst.get('readiness', 'unknown')})")
     st.info(f"Why selected: {optimization.get('why_selected', '')}")
+
+
+def _render_export_report_card(report: dict) -> None:
+    st.markdown("### NXQ Export Report")
+    st.caption(f"Active profile: {report.get('active_profile', 'mission')}")
+
+    applied_overrides = report.get("applied_overrides", {})
+    if applied_overrides:
+        st.info(f"Applied overrides: {json.dumps(applied_overrides, sort_keys=True)}")
+    else:
+        st.info("Applied overrides: none")
+
+    readiness = report.get("readiness", {})
+    comparison = report.get("scenario_comparison", {})
+    optimization = report.get("optimization_top_candidates", [])
+    tuning = report.get("auto_tuning", {})
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Readiness", readiness.get("readiness", "unknown"))
+    c2.metric("Best candidate", optimization[0].get("name", "unknown") if optimization else "unknown")
+    c3.metric("Projected readiness", tuning.get("expected_readiness_improvement", {}).get("to", "unknown"))
+
+    st.write("**Scenario comparison**")
+    st.write(
+        f"Baseline: {comparison.get('baseline_readiness', 'unknown')} | "
+        f"Override: {comparison.get('override_readiness', 'unknown')} | "
+        f"Delta power margin: {comparison.get('delta_power_margin_w', 0.0):.3e} W"
+    )
+
+    st.write("**Top 3 optimization candidates**")
+    if optimization:
+        st.dataframe(
+            [
+                {
+                    "rank": candidate.get("rank", index + 1),
+                    "scenario name": candidate.get("name", "unknown"),
+                    "readiness": candidate.get("readiness", "unknown"),
+                    "readiness score": f"{candidate.get('readiness_score', 0.0):.2f}",
+                    "power margin": f"{candidate.get('power_margin_w', 0.0):.3e} W",
+                    "thermal margin": f"{candidate.get('thermal_margin_w', 0.0):.3e} W",
+                    "stress margin": f"{candidate.get('stress_margin', 0.0):.4f}",
+                    "repeat-rate margin": f"{candidate.get('repeat_rate_margin_hz', 0.0):.6f} Hz",
+                    "fault count": candidate.get("fault_count", 0),
+                    "why selected": candidate.get("why_selected", "Lower composite score than rank 1"),
+                }
+                for index, candidate in enumerate(optimization[:3])
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+
+    markdown_report = report.get("markdown_report", "")
+    if markdown_report:
+        st.download_button(
+            "Download Markdown Report",
+            data=markdown_report,
+            file_name="nxq_export_report.md",
+            mime="text/markdown",
+            key="nxq_export_md",
+        )
+    st.download_button(
+        "Download JSON Report",
+        data=json.dumps(report, indent=2, sort_keys=True),
+        file_name="nxq_export_report.json",
+        mime="application/json",
+        key="nxq_export_json",
+    )
 
 st.title("🚀 Mathematical Intelligence System")
 st.caption("From arithmetic to orbital mechanics — inspired by Katherine Johnson.")
@@ -629,6 +706,7 @@ with tab_warp:
                 "Scenario Comparison Engine",
                 "Auto-Tuning Recommendation Engine",
                 "Optimization Loop",
+                "Export Report",
                 "Power Budget",
                 "Thermal Load",
                 "Structural Check",
@@ -649,6 +727,7 @@ with tab_warp:
             "Scenario Comparison Engine": "nxq scenario comparison engine",
             "Auto-Tuning Recommendation Engine": "nxq auto tuning recommendation engine",
             "Optimization Loop": "nxq optimization loop",
+            "Export Report": "nxq export report",
             "Power Budget": "nxq warp power budget energy charge",
             "Thermal Load": "nxq thermal cooling radiator heat",
             "Structural Check": "nxq structural stress magnetic pressure",
@@ -692,6 +771,10 @@ with tab_warp:
                 st.markdown(str(result.answer))
                 context = getattr(result, "context", None)
                 if context:
+                    export_report = _extract_export_report(context)
+                    if export_report:
+                        st.divider()
+                        _render_export_report_card(export_report)
                     optimization = _extract_optimization(context)
                     if optimization:
                         st.divider()
