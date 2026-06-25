@@ -503,6 +503,7 @@ def warp_drive_nxq_export(req: WarpExportRequest) -> dict:
             "scenario_comparison": analysis.get("scenario_comparison", {}),
             "optimization_top_candidates": analysis.get("optimization_top_candidates", []),
             "auto_tuning": analysis.get("auto_tuning", {}),
+            "equation_audit": analysis.get("equation_audit", {}),
             "json_filename": analysis.get("json_filename", "nxq_export_report.json"),
             "markdown_filename": analysis.get("markdown_filename", "nxq_export_report.md"),
             "markdown_report": analysis.get("markdown_report", ""),

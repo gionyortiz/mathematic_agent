@@ -221,3 +221,28 @@ def test_warp_drive_nxq_export_route_allows_custom_mission_label() -> None:
     assert export["mission_label"] == "Deep Survey: Europa Δ / #12"
     assert "deep-survey-europa-12" in export["json_filename"]
     assert export["json_filename"].endswith(".json")
+
+
+def test_warp_drive_nxq_route_supports_equation_audit_query() -> None:
+    response = client.post(
+        "/warp-drive/nxq",
+        json={
+            "query": "nxq equation provenance and dimensional validation",
+            "profile": "mission",
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["context"]["analysis"]["type"] == "equation_audit"
+    assert data["context"]["analysis"]["summary"]["si_units_valid"] is True
+
+
+def test_warp_drive_nxq_export_route_includes_equation_audit_section() -> None:
+    response = client.post("/warp-drive/nxq/export", json={"profile": "mission"})
+    assert response.status_code == 200
+    data = response.json()
+    export = data["export"]
+
+    assert "equation_audit" in export
+    assert export["equation_audit"]["type"] == "equation_audit"
+    assert export["equation_audit"]["summary"]["si_units_valid"] is True

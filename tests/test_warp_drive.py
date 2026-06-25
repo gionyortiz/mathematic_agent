@@ -444,6 +444,23 @@ def test_nxq_export_report_duplicate_exports_stay_valid() -> None:
     assert second["report_id"].startswith("nxq-")
 
 
+def test_nxq_equation_provenance_and_dimensional_validation_audit() -> None:
+    expert = NXQMagneticWarpDriveExpert()
+    audit = expert.run("nxq equation provenance and dimensional validation").context["analysis"]
+
+    assert audit["type"] == "equation_audit"
+    assert audit["summary"]["si_units_valid"] is True
+    assert audit["summary"]["numerical_bounds_valid"] is True
+    assert audit["summary"]["established_equation_count"] >= 4
+    assert audit["summary"]["speculative_equation_count"] >= 1
+
+    established = audit["established_electromagnetic_equations"]
+    speculative = audit["speculative_nxq_spacetime_terms"]
+    assert all(item["source_type"] == "established" for item in established)
+    assert all(item["source_type"] == "speculative" for item in speculative)
+    assert all(item["numerical_bounds"]["in_range"] is True for item in established + speculative)
+
+
 def test_nxq_auto_tuning_projection_has_valid_readiness_states() -> None:
     """Projected readiness transition should stay within defined readiness classes."""
     expert = NXQMagneticWarpDriveExpert()

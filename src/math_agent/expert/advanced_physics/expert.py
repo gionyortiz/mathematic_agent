@@ -187,6 +187,9 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         elif mode == "mission_readiness":
             context = self.mission_readiness_analysis(cfg, threshold_profile=threshold_profile)
             answer = self._format_mission_readiness(context)
+        elif mode == "equation_audit":
+            context = self.equation_provenance_and_dimensional_validation(cfg)
+            answer = self._format_equation_audit(context)
         elif mode == "export_report":
             context = self.export_report_analysis(
                 cfg,
@@ -1269,6 +1272,189 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         return self._mission_label_from_query(query)
 
     @staticmethod
+    def _range_check(value: float, minimum: float, maximum: float) -> dict[str, Any]:
+        return {
+            "value": value,
+            "min": minimum,
+            "max": maximum,
+            "in_range": minimum <= value <= maximum,
+        }
+
+    def equation_provenance_and_dimensional_validation(self, cfg: NXQWarpConfiguration) -> dict[str, Any]:
+        field = self.magnetic_field_analysis(cfg)
+        inductance = self.inductance_energy_analysis(cfg)
+        discharge = self.discharge_analysis(cfg)
+        power = self.power_analysis(cfg)
+        thermal = self.thermal_analysis(cfg)
+        structural = self.structural_analysis(cfg)
+        coupling = self.coupling_analysis(cfg)
+        geometry = self.geometry_analysis(cfg)
+
+        speculative_coupling_index = (
+            geometry["effective_geometry_multiplier"]
+            * field["target_peak_field_t"]
+            * (1.0 - min(max(coupling["field_uniformity_sigma_over_mean"], 0.0), 0.95))
+            * 1.0e-3
+        )
+
+        established = [
+            {
+                "equation": "Magnetic pressure",
+                "form": "p = B^2 / (2 mu0)",
+                "domain": "electromagnetics",
+                "source_type": "established",
+                "source_reference": "Classical electromagnetism (Maxwell stress)",
+                "input_units": {"B": "T", "mu0": "N A^-2"},
+                "output_units": "Pa",
+                "assumptions": [
+                    "quasi-static field approximation",
+                    "vacuum permeability constant applies",
+                ],
+                "numerical_bounds": self._range_check(structural["magnetic_pressure_mpa"] * 1e6, 1.0e3, 1.0e12),
+            },
+            {
+                "equation": "Loop-center magnetic field",
+                "form": "B = mu0 N I / (2R)",
+                "domain": "magnetostatics",
+                "source_type": "established",
+                "source_reference": "Biot-Savart law for a circular loop",
+                "input_units": {"N": "1", "I": "A", "R": "m"},
+                "output_units": "T",
+                "assumptions": [
+                    "thin circular loop approximation",
+                    "on-axis center-field estimate",
+                ],
+                "numerical_bounds": self._range_check(field["ideal_single_coil_center_field_t"], 1.0e-4, 1.0e6),
+            },
+            {
+                "equation": "Coil inductance approximation",
+                "form": "L ~= mu0 N^2 R (ln(8R/a) - 2)",
+                "domain": "circuit electromagnetics",
+                "source_type": "established",
+                "source_reference": "Approximate single-loop/solenoid inductance relation",
+                "input_units": {"N": "1", "R": "m", "a": "m"},
+                "output_units": "H",
+                "assumptions": [
+                    "effective conductor radius representation",
+                    "lumped-parameter coil model",
+                ],
+                "numerical_bounds": self._range_check(inductance["single_coil_inductance_h"], 1.0e-9, 1.0e8),
+            },
+            {
+                "equation": "Magnetic stored energy",
+                "form": "E = 0.5 L I^2",
+                "domain": "circuit energy",
+                "source_type": "established",
+                "source_reference": "Classical inductor energy relation",
+                "input_units": {"L": "H", "I": "A"},
+                "output_units": "J",
+                "assumptions": [
+                    "linear inductance in operating band",
+                    "no fast saturation collapse",
+                ],
+                "numerical_bounds": self._range_check(inductance["total_stored_energy_j"], 1.0e3, 1.0e22),
+            },
+            {
+                "equation": "RL discharge time constant",
+                "form": "tau = L / R",
+                "domain": "transient circuits",
+                "source_type": "established",
+                "source_reference": "First-order RL transient response",
+                "input_units": {"L": "H", "R": "ohm"},
+                "output_units": "s",
+                "assumptions": [
+                    "lumped single-time-constant behavior",
+                    "effective resistance is nonzero",
+                ],
+                "numerical_bounds": self._range_check(discharge["time_constant_s"], 1.0e-9, 1.0e9),
+            },
+        ]
+
+        speculative = [
+            {
+                "equation": "Alcubierre shape-function compatibility",
+                "form": "f(rs) = [tanh(sigma(rs+R)) - tanh(sigma(rs-R))] / [2 tanh(sigma R)]",
+                "domain": "spacetime geometry reference",
+                "source_type": "speculative",
+                "source_reference": "Warp-metric literature used as mathematical reference only",
+                "input_units": {"rs": "m", "R": "m", "sigma": "m^-1"},
+                "output_units": "dimensionless",
+                "assumptions": [
+                    "used for geometry compatibility only",
+                    "not treated as propulsion-energy proof",
+                ],
+                "numerical_bounds": self._range_check(geometry["effective_geometry_multiplier"], 1.0, 1.0e3),
+            },
+            {
+                "equation": "NXQ spacetime-coupling index (heuristic)",
+                "form": "Cnxq = Mgeom * Bpeak * (1 - sigmaB) * 1e-3",
+                "domain": "NXQ speculative coupling heuristic",
+                "source_type": "speculative",
+                "source_reference": "Internal NXQ heuristic (not established physics)",
+                "input_units": {"Mgeom": "1", "Bpeak": "T", "sigmaB": "1"},
+                "output_units": "NXQ-index",
+                "assumptions": [
+                    "dimensionless architecture-ranking metric",
+                    "used for comparative diagnostics, not first-principles proof",
+                ],
+                "numerical_bounds": self._range_check(speculative_coupling_index, 0.0, 1.0e3),
+            },
+        ]
+
+        si_checks = {
+            "pressure_unit_consistency": {
+                "relation": "J m^-3 == Pa",
+                "value_j_m3": power["magnetic_energy_density_j_m3"],
+                "value_pa": structural["magnetic_pressure_mpa"] * 1e6,
+                "relative_error": abs(power["magnetic_energy_density_j_m3"] - (structural["magnetic_pressure_mpa"] * 1e6))
+                / max(abs(power["magnetic_energy_density_j_m3"]), 1.0),
+            },
+            "inductor_energy_unit_consistency": {
+                "relation": "H A^2 == J",
+                "value_j": inductance["total_stored_energy_j"],
+                "reconstructed_j": 0.5
+                * inductance["series_equivalent_inductance_h"]
+                * (cfg.current_a ** 2),
+            },
+            "time_constant_unit_consistency": {
+                "relation": "H / ohm == s",
+                "value_s": discharge["time_constant_s"],
+                "reconstructed_s": inductance["series_equivalent_inductance_h"]
+                / max(discharge["discharge_resistance_ohm"], 1e-12),
+            },
+        }
+
+        all_bounds_ok = all(item["numerical_bounds"]["in_range"] for item in established + speculative)
+        all_si_ok = (
+            si_checks["pressure_unit_consistency"]["relative_error"] < 1e-9
+            and abs(si_checks["inductor_energy_unit_consistency"]["value_j"] - si_checks["inductor_energy_unit_consistency"]["reconstructed_j"]) / max(si_checks["inductor_energy_unit_consistency"]["value_j"], 1.0) < 1e-9
+            and abs(si_checks["time_constant_unit_consistency"]["value_s"] - si_checks["time_constant_unit_consistency"]["reconstructed_s"]) / max(si_checks["time_constant_unit_consistency"]["value_s"], 1.0) < 1e-9
+        )
+
+        return {
+            "type": "equation_audit",
+            "summary": {
+                "si_units_valid": all_si_ok,
+                "numerical_bounds_valid": all_bounds_ok,
+                "established_equation_count": len(established),
+                "speculative_equation_count": len(speculative),
+            },
+            "established_electromagnetic_equations": established,
+            "speculative_nxq_spacetime_terms": speculative,
+            "si_unit_validation": si_checks,
+            "assumption_separation_note": (
+                "Established EM equations are used for engineering calculations; "
+                "NXQ spacetime-coupling terms are explicitly marked speculative and non-validated."
+            ),
+            "numeric_snapshots": {
+                "power": power,
+                "thermal": thermal,
+                "structural": structural,
+                "coupling": coupling,
+            },
+        }
+
+    @staticmethod
     def _configuration_hash(
         cfg: NXQWarpConfiguration,
         profile: str,
@@ -1304,6 +1490,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         scenario_comparison = self.scenario_comparison_analysis(baseline_cfg, cfg, threshold_profile=profile)
         optimization = self.optimization_loop_analysis(cfg, threshold_profile=profile)
         auto_tuning = self.auto_tuning_recommendation_analysis(cfg, threshold_profile=profile)
+        equation_audit = self.equation_provenance_and_dimensional_validation(cfg)
 
         top_candidates = []
         for rank, candidate in enumerate(optimization["candidate_configs"][:3], start=1):
@@ -1328,6 +1515,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "scenario_comparison": scenario_comparison,
             "optimization_top_candidates": top_candidates,
             "auto_tuning": auto_tuning,
+            "equation_audit": equation_audit,
             "json_filename": f"nxq_{filename_mission_label}_{profile}_{timestamp_compact}_{configuration_hash}.json",
             "markdown_filename": f"nxq_{filename_mission_label}_{profile}_{timestamp_compact}_{configuration_hash}.md",
         }
@@ -1338,6 +1526,8 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         q = query.lower()
         if any(x in q for x in ("export report", "readiness export", "nxq export", "download report")):
             return "export_report"
+        if any(x in q for x in ("equation provenance", "dimensional validation", "unit audit", "si audit", "equation audit")):
+            return "equation_audit"
         if any(x in q for x in ("optimization loop", "optimize loop", "optimize candidate", "best candidate", "parameter sweep")):
             return "optimization_loop"
         if any(x in q for x in ("auto tuning", "auto-tuning", "recommendation engine", "recommend parameter", "tuning recommendation")):
@@ -1540,6 +1730,7 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
         comparison = data["scenario_comparison"]
         optimization = data["optimization_top_candidates"]
         tuning = data["auto_tuning"]
+        equation_audit = data.get("equation_audit", {})
         overrides = data.get("applied_overrides", {})
 
         override_lines = ["none"] if not overrides else [f"- {key}: {value}" for key, value in overrides.items()]
@@ -1576,6 +1767,12 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
             + "\n".join(top_candidate_lines)
             + "\n\n"
+            "## Equation Provenance and Dimensional Validation\n"
+            f"- SI units valid: {equation_audit.get('summary', {}).get('si_units_valid', False)}\n"
+            f"- Numerical bounds valid: {equation_audit.get('summary', {}).get('numerical_bounds_valid', False)}\n"
+            f"- Established EM equations audited: {equation_audit.get('summary', {}).get('established_equation_count', 0)}\n"
+            f"- Speculative terms audited: {equation_audit.get('summary', {}).get('speculative_equation_count', 0)}\n"
+            f"- Separation note: {equation_audit.get('assumption_separation_note', '')}\n\n"
             "## Auto-Tuning Recommendations\n"
             f"- Current readiness: {tuning['current_readiness']}\n"
             f"- Projected readiness: {tuning['expected_readiness_improvement']['to']}\n"
@@ -1585,6 +1782,17 @@ class NXQMagneticWarpDriveExpert(ExpertModule):
             f"- Reactor power increase (W): {tuning['recommended_reactor_power_increase_w']:.3e}\n"
             f"- Stress-limit margin (Pa): {tuning['recommended_stress_limit_margin_pa']:.3e}\n"
             f"- Remaining blockers: {', '.join(tuning['remaining_blockers']) if tuning['remaining_blockers'] else 'none'}"
+        )
+
+    def _format_equation_audit(self, data: dict[str, Any]) -> str:
+        summary = data["summary"]
+        return (
+            "# NXQ Equation Provenance and Dimensional Validation\n\n"
+            f"- SI units valid: {summary['si_units_valid']}\n"
+            f"- Numerical bounds valid: {summary['numerical_bounds_valid']}\n"
+            f"- Established EM equations audited: {summary['established_equation_count']}\n"
+            f"- Speculative NXQ terms audited: {summary['speculative_equation_count']}\n"
+            f"- Separation note: {data['assumption_separation_note']}"
         )
 
     def _format_optimization_loop(self, data: dict[str, Any]) -> str:
