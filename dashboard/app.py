@@ -286,6 +286,38 @@ def _render_export_report_card(report: dict) -> None:
         key="nxq_export_json",
     )
 
+
+def _render_warp_context(context: dict) -> None:
+    export_report = _extract_export_report(context)
+    if export_report:
+        st.session_state["nxq_last_export_report"] = export_report
+        st.divider()
+        _render_export_report_card(export_report)
+
+    optimization = _extract_optimization(context)
+    if optimization:
+        st.divider()
+        _render_optimization_card(optimization)
+
+    tuning = _extract_auto_tuning(context)
+    if tuning:
+        st.divider()
+        _render_auto_tuning_card(tuning)
+
+    comparison = _extract_scenario_comparison(context)
+    if comparison:
+        st.divider()
+        _render_scenario_comparison_card(comparison)
+
+    readiness = _extract_mission_readiness(context)
+    if readiness:
+        st.divider()
+        _render_readiness_summary_card(readiness)
+
+    st.divider()
+    with st.expander("Technical Context"):
+        st.json(context)
+
 st.title("🚀 Mathematical Intelligence System")
 st.caption("From arithmetic to orbital mechanics — inspired by Katherine Johnson.")
 
@@ -755,49 +787,45 @@ with tab_warp:
         key="warp_query",
     )
 
-    if st.button("🚀 Analyze", key="warp_run"):
-        query = query_input or default_query
+    current_export_report: dict | None = None
+    export_clicked = False
+    if model_mode == "NXQ Magnetic Warp":
+        action_cols = st.columns(2)
+        analyze_clicked = action_cols[0].button("🚀 Analyze", key="warp_run", use_container_width=True)
+        export_clicked = action_cols[1].button("Export Report", key="warp_export", use_container_width=True)
+    else:
+        analyze_clicked = st.button("🚀 Analyze", key="warp_run", use_container_width=True)
+
+    if analyze_clicked or export_clicked:
         try:
             if model_mode == "NXQ Magnetic Warp":
                 applied_overrides = overrides if use_overrides else None
+                run_query = "nxq export report" if export_clicked else (query_input or default_query)
                 result = expert.run_with_overrides(
-                    query=query,
+                    query=run_query,
                     overrides=applied_overrides,
                     threshold_profile=threshold_profile,
                 )
             else:
-                result = expert.run(query)
+                result = expert.run(query_input or default_query)
+
             if result.ok:
+                if export_clicked:
+                    st.success("NXQ export report generated.")
                 st.markdown(str(result.answer))
                 context = getattr(result, "context", None)
                 if context:
-                    export_report = _extract_export_report(context)
-                    if export_report:
-                        st.divider()
-                        _render_export_report_card(export_report)
-                    optimization = _extract_optimization(context)
-                    if optimization:
-                        st.divider()
-                        _render_optimization_card(optimization)
-                    tuning = _extract_auto_tuning(context)
-                    if tuning:
-                        st.divider()
-                        _render_auto_tuning_card(tuning)
-                    comparison = _extract_scenario_comparison(context)
-                    if comparison:
-                        st.divider()
-                        _render_scenario_comparison_card(comparison)
-                    readiness = _extract_mission_readiness(context)
-                    if readiness:
-                        st.divider()
-                        _render_readiness_summary_card(readiness)
-                    st.divider()
-                    with st.expander("Technical Context"):
-                        st.json(context)
+                    current_export_report = _extract_export_report(context)
+                    _render_warp_context(context)
             else:
                 st.error(f"Analysis failed: {result.error or result.answer}")
         except Exception as e:
             st.error(f"Error during analysis: {e}")
+
+    if model_mode == "NXQ Magnetic Warp" and st.session_state.get("nxq_last_export_report") and current_export_report is None:
+        st.divider()
+        st.markdown("### Last Generated Export")
+        _render_export_report_card(st.session_state["nxq_last_export_report"])
 
     st.divider()
     st.info(
