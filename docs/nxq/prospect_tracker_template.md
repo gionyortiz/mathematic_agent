@@ -99,3 +99,19 @@ Would you be open to a 20-minute conversation next week?
 
 Best,
 Giony
+
+## End-of-day scorecard
+
+Record this daily in this same file so outreach execution is centralized.
+
+- Date:
+- Prospects added:
+- Messages sent:
+- Replies:
+- Positive replies:
+- Calls booked:
+- Strong leads scored 8+:
+- Pilot candidates:
+- Top objection:
+- Best segment signal:
+- Next follow-up date:
